@@ -13,6 +13,20 @@ services:
     container_name: microservice-auth-tests
     restart: "no"
 
+  user-profile-tests:
+    build:
+      context: .
+      dockerfile: user-profile-service/Dockerfile.test
+    container_name: microservice-user-profile-tests
+    restart: "no"
+
+  shared-auth-tests:
+    build:
+      context: .
+      dockerfile: shared-auth/Dockerfile.test
+    container_name: microservice-shared-auth-tests
+    restart: "no"
+
   frontend-tests:
     build:
       context: .

@@ -1,0 +1,19 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Зависимости тестов сервиса личного кабинета (контекст — корень репозитория)
+COPY shared-auth/ /shared-auth/
+RUN pip install --no-cache-dir \
+    --trusted-host pypi.org --trusted-host pypi.pythonhosted.org --trusted-host files.pythonhosted.org \
+    /shared-auth pytest==8.2.0 pytest-mock==3.14.0 nats-py==2.9.0
+
+COPY user-profile-service/ user-profile-service/
+COPY flask-auth-service/ flask-auth-service/
+COPY shared-auth/ shared-auth/
+COPY tests/ tests/
+COPY pyproject.toml conftest.py ./
+
+ENV DATABASE_URL=sqlite:////tmp/microservice_profile_test.db
+
+CMD ["pytest", "tests/user_profile", "-v"]

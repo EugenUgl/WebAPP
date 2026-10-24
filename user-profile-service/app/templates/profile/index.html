@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <title>Личный кабинет</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; background-color: #f4f4f9; }
+        .container { background: white; padding: 40px; border-radius: 10px;
+                     box-shadow: 0 4px 8px rgba(0,0,0,0.1); max-width: 640px; }
+        .btn { display: inline-block; padding: 10px 20px; margin: 5px 10px 5px 0;
+               text-decoration: none; color: white; background: #007bff;
+               border: none; border-radius: 5px; cursor: pointer; font-size: 14px; }
+        .btn:hover { background: #0056b3; }
+        .field { margin: 15px 0; }
+        input[type="text"] { padding: 8px; width: 240px; }
+        .error { color: #c0392b; }
+        .message { color: #27ae60; }
+        dt { font-weight: bold; margin-top: 10px; }
+        dd { margin: 0 0 5px 0; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Личный кабинет</h1>
+
+        {% if error %}<p class="error">{{ error }}</p>{% endif %}
+        {% if message %}<p class="message">{{ message }}</p>{% endif %}
+
+        <p>Привет, <strong>{{ user.display_name or user.username }}</strong>!</p>
+
+        <dl>
+            <dt>Логин</dt>
+            <dd>{{ user.username }}</dd>
+            <dt>Email</dt>
+            <dd>{{ user.email }}</dd>
+            <dt>Отображаемое имя</dt>
+            <dd>{{ user.display_name or "не задано" }}</dd>
+            <dt>Последний вход</dt>
+            <dd>{{ user.last_login_at or "нет данных" }}</dd>
+        </dl>
+
+        <h2>Изменить отображаемое имя</h2>
+        <form method="POST" action="{{ url_for('profile.update_display_name') }}">
+            <div class="field">
+                <input type="text" name="display_name"
+                       value="{{ user.display_name or '' }}" placeholder="Новое имя" required>
+                <button type="submit" class="btn">Сохранить</button>
+            </div>
+        </form>
+
+        <h2>Безопасность</h2>
+        <a class="btn" href="{{ url_for_security('change_password') }}">Сменить пароль</a>
+        <a class="btn" href="{{ url_for_security('logout') }}">Выйти</a>
+    </div>
+</body>
+</html>

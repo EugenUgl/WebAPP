@@ -1,14 +1,13 @@
-from flask_login import UserMixin
+"""Модель пользователя auth-бэкенда.
 
-from . import db, login_manager
+Модель берётся из общего пакета `shared_auth`, чтобы совпадали и схема таблицы,
+и формат хеша пароля, и значение `fs_uniquifier`, попадающее в сессию.
+"""
 
+from shared_auth import define_models
 
-class User(UserMixin, db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    username = db.Column(db.String(80), unique=True, nullable=False)
-    password_hash = db.Column(db.String(120), nullable=False)
+from . import db
 
+User, Role = define_models(db)
 
-@login_manager.user_loader
-def load_user(user_id):
-    return User.query.get(int(user_id))
+__all__ = ["User", "Role"]

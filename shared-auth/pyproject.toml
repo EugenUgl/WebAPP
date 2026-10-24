@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shared-auth"
+version = "1.0.0"
+description = "Общий код сервисов идентичности: модель пользователя и настройка Flask-Security"
+requires-python = ">=3.11"
+dependencies = [
+    "Flask==3.1.2",
+    "Flask-SQLAlchemy==3.1.1",
+    "Flask-Security-Too[fsqla,common]==5.9.2",
+]
+
+[tool.setuptools.packages.find]
+include = ["shared_auth*"]

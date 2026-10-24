@@ -8,6 +8,7 @@ services:
     depends_on:
       - auth-backend
       - frontend-service
+      - user-profile-service
     networks:
       - microservice_network
 
@@ -23,13 +24,34 @@ services:
 
   auth-backend:
     build:
-      context: ./flask-auth-service
+      context: .
+      dockerfile: flask-auth-service/Dockerfile
     container_name: microservice-auth-backend
     environment:
       # В продакшене задаётся через .env (SECRET_KEY=...) — не хранить в коде.
       SECRET_KEY: "${SECRET_KEY:-dev-secret-key-change-me}"
+      # Соль подписи пароля и общая БД должны совпадать с user-profile-service,
+      # иначе сессия и хеши паролей окажутся несовместимыми.
+      SECURITY_PASSWORD_SALT: "${SECURITY_PASSWORD_SALT:-dev-password-salt-change-me}"
+      DATABASE_URL: "sqlite:////data/app.db"
     volumes:
-      - ./flask-auth-service/instance:/app/instance
+      - userdb:/data
+    depends_on:
+      - nats
+    networks:
+      - microservice_network
+
+  user-profile-service:
+    build:
+      context: .
+      dockerfile: user-profile-service/Dockerfile
+    container_name: microservice-user-profile
+    environment:
+      SECRET_KEY: "${SECRET_KEY:-dev-secret-key-change-me}"
+      SECURITY_PASSWORD_SALT: "${SECURITY_PASSWORD_SALT:-dev-password-salt-change-me}"
+      DATABASE_URL: "sqlite:////data/app.db"
+    volumes:
+      - userdb:/data
     depends_on:
       - nats
     networks:
@@ -43,6 +65,11 @@ services:
       - nats
     networks:
       - microservice_network
+
+volumes:
+  # Общий том с базой пользователей: auth-backend и личный кабинет
+  # работают с одной и той же таблицей `user`.
+  userdb:
 
 networks:
   microservice_network:

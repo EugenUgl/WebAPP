@@ -1,40 +1,18 @@
-import asyncio
-import json
+"""Публикация событий auth-бэкенда в NATS JetStream."""
+
 import logging
 
-import nats
+from shared_auth.events import SUBJECT_USER_REGISTERED, publish
 
 logger = logging.getLogger(__name__)
 
-NATS_URL = "nats://nats:4222"
-STREAM_NAME = "USER_EVENTS"
-SUBJECT = "user.registered"
-
-
-async def _publish_message(username: str):
-    # Подключаемся к NATS
-    nc = await nats.connect(NATS_URL)
-    js = nc.jetstream()
-
-    # Создаем поток (Stream), если его еще нет
-    try:
-        await js.add_stream(name=STREAM_NAME, subjects=[SUBJECT])
-    except Exception:
-        pass  # Если поток уже есть, игнорируем ошибку
-
-    # Формируем сообщение и публикуем его в JetStream
-    payload = {"username": username}
-    ack = await js.publish(SUBJECT, json.dumps(payload).encode())
-    logger.info("Событие отправлено в NATS. Sequence: %s", ack.seq)
-
-    # Закрываем соединение
-    await nc.close()
+SUBJECT = SUBJECT_USER_REGISTERED
 
 
 def publish_user_registered(username: str):
-    """Синхронная обертка для вызова из Flask"""
-    try:
-        # Запускаем асинхронную функцию из синхронного кода Flask
-        asyncio.run(_publish_message(username))
-    except Exception as e:
-        logger.error("Ошибка при отправке события в NATS: %s", e)
+    """Сообщить о регистрации нового пользователя.
+
+    Синхронная обёртка для вызова из Flask: ошибки брокера логируются внутри
+    `publish` и не прерывают регистрацию.
+    """
+    publish(SUBJECT, {"username": username})

@@ -24,14 +24,22 @@
 docker compose -f docker-compose.test.yml up --build
 
 # Каждый набор по отдельности (удобно для CI — свой код выхода)
+docker compose -f docker-compose.test.yml run --rm shared-auth-tests
 docker compose -f docker-compose.test.yml run --rm gateway-tests
 docker compose -f docker-compose.test.yml run --rm auth-tests
+docker compose -f docker-compose.test.yml run --rm user-profile-tests
 docker compose -f docker-compose.test.yml run --rm frontend-tests
 ```
 
-*   `gateway-tests` — маршрутизация, проброс заголовков/куки/тела, перезапись `Location`, 502 (10 тестов).
-*   `auth-tests` — модели, регистрация/вход/выход, защита `/dashboard`, публикация события (16 тестов).
-*   `frontend-tests` — лендинг и обработчик `user.registered` (3 теста).
+| Набор | Что проверяет | Тестов |
+| :--- | :--- | :---: |
+| `shared-auth-tests` | Согласование потока NATS: создание и дополнение subject'ов, обработка сбоя брокера | 4 |
+| `auth-tests` | Модели, регистрация/вход/выход, вход по логину и email, запись `fs_uniquifier` в сессию | 23 |
+| `user-profile-tests` | Кабинет, смена имени и пароля, **общая сессия и общий формат пароля с auth-backend** | 14 |
+| `gateway-tests` | Маршрутизация (включая `/user/*`), проброс заголовков/куки/тела, перезапись `Location`, 502 | 12 |
+| `frontend-tests` | Лендинг и обработчик `user.registered` | 3 |
+
+Всего: **56 тестов**.
 
 Тестовые БД и фоновые подключения к NATS изолированы от боевых (`DATABASE_URL`, `TESTING=1`).
 
@@ -44,12 +52,14 @@ docker compose -f docker-compose.test.yml run --rm frontend-tests
 *   **Описание микросервисов:**
     *   [API Gateway](docs/services/gateway.md)
     *   [Auth Backend](docs/services/auth-service.md)
+    *   [User Profile Service](docs/services/user-profile-service.md)
     *   [Frontend Service](docs/services/frontend-service.md)
+    *   [Shared Auth Package](docs/services/shared-auth.md) — общий код сервисов идентичности
 
 ## 🛠 Технологический стек
 *   **Язык:** Python 3.11
-*   **Веб-фреймворк:** Flask 3.0.3
+*   **Веб-фреймворк:** Flask 3.1.2 (сервисы идентичности), Flask 3.0.3 (gateway, frontend)
 *   **ORM:** Flask-SQLAlchemy 3.1.1
-*   **Аутентификация:** Flask-Login 0.6.3
+*   **Аутентификация:** Flask-Security-Too 5.9.2
 *   **Брокер сообщений:** NATS 2.14 (JetStream)
 *   **Контейнеризация:** Docker, Docker Compose

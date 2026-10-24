@@ -1,0 +1,53 @@
+{# Переопределение общего каркаса страниц Flask-Security под стиль проекта. #}
+{% block doc -%}
+<!DOCTYPE html>
+<html{% block html_attribs %}{% endblock html_attribs %}>
+  {%- block html %}
+  <head>
+    {%- block head %}
+    <title>{% block title %}{{ title|default }}{% endblock title %}</title>
+
+      {%- block metas %}
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      {%- endblock metas %}
+
+      {%- block head_scripts %}
+      {%- endblock head_scripts %}
+
+      {%- block styles %}
+        <style>
+          body { font-family: Arial, sans-serif; margin: 40px; background-color: #f4f4f9; }
+          .fs-container { background: white; padding: 40px; border-radius: 10px;
+                          box-shadow: 0 4px 8px rgba(0,0,0,0.1); max-width: 560px; }
+          .fs-btn { display: inline-block; padding: 10px 20px; margin: 5px 10px 5px 0;
+                    text-decoration: none; color: white; background: #007bff;
+                    border: none; border-radius: 5px; cursor: pointer; font-size: 14px; }
+          .fs-btn:hover { background: #0056b3; }
+          .fs-center { text-align: center }
+          .fs-important { font-size: larger; font-weight: bold }
+          .fs-gap { margin-top: 20px; }
+          .fs-div { margin: 8px 0; }
+          .fs-error-msg { color: darkred; }
+          .fs-button form { margin: 0 }
+          input[type="password"], input[type="text"], input[type="email"] {
+            padding: 8px; width: 240px;
+          }
+        </style>
+      {%- endblock styles %}
+    {%- endblock head %}
+  </head>
+  <body{% block body_attribs %}{% endblock body_attribs %}>
+    {% block body -%}
+      {% block navbar %}
+      {%- endblock navbar %}
+      {% block content -%}
+      {%- endblock content %}
+
+      {% block scripts %}
+      {%- endblock scripts %}
+    {%- endblock body %}
+    </body>
+  {%- endblock html %}
+</html>
+{% endblock doc -%}

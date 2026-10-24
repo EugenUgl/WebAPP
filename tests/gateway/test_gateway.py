@@ -41,7 +41,7 @@ def test_login_routes_to_auth(mock_request, client):
 def test_headers_are_forwarded_except_host(mock_request, client):
     """Заголовок Host не должен уходить на бэкенд, остальные — должны."""
     mock_request.return_value = Mock(content=b"ok", status_code=200, headers={})
-    client.get("/dashboard", headers={"X-Custom": "value", "Host": "localhost:8080"})
+    client.get("/login", headers={"X-Custom": "value", "Host": "localhost:8080"})
     _, kwargs = mock_request.call_args
     forwarded_headers = kwargs["headers"]
     assert "Host" not in forwarded_headers
@@ -86,11 +86,11 @@ def test_put_and_delete_methods_forwarded(mock_request, client):
     mock_request.return_value = _make_backend_response()
     for method in ("put", "delete"):
         mock_request.reset_mock()
-        getattr(client, method)("/dashboard")
+        getattr(client, method)("/login")
         mock_request.assert_called_once()
         args, kwargs = mock_request.call_args
         assert kwargs["method"] == method.upper()
-        assert kwargs["url"] == "http://auth-backend:5000/dashboard"
+        assert kwargs["url"] == "http://auth-backend:5000/login"
 
 
 @patch("gateway.gateway.requests.request")
@@ -98,7 +98,7 @@ def test_cookies_are_forwarded(mock_request, client):
     """Cookie клиента должны передаваться бэкенду."""
     mock_request.return_value = _make_backend_response()
     client.set_cookie("session", "abc123")
-    client.get("/dashboard")
+    client.get("/login")
     _, kwargs = mock_request.call_args
     assert kwargs["cookies"]["session"] == "abc123"
 
@@ -134,7 +134,29 @@ def test_hop_by_hop_headers_stripped_from_response(mock_request, client):
 def test_query_string_preserved(mock_request, client):
     """Query-строка запроса должна дойти до бэкенда."""
     mock_request.return_value = _make_backend_response()
-    client.get("/dashboard?page=2")
+    client.get("/login?page=2")
     _, kwargs = mock_request.call_args
     # Flask test client передаёт path без query, но сам URL в requests формируется из path
-    assert kwargs["url"] == "http://auth-backend:5000/dashboard"
+    assert kwargs["url"] == "http://auth-backend:5000/login"
+
+
+@patch("gateway.gateway.requests.request")
+def test_profile_routes_to_profile_service(mock_request, client):
+    """Страницы личного кабинета должны уходить в user-profile-service."""
+    mock_request.return_value = _make_backend_response()
+    client.get("/user/profile")
+    mock_request.assert_called_once()
+    _, kwargs = mock_request.call_args
+    assert kwargs["url"] == "http://user-profile-service:5000/user/profile"
+
+
+@patch("gateway.gateway.requests.request")
+def test_profile_service_location_header_rewritten(mock_request, client):
+    """Редиректы сервиса кабинета тоже должны указывать на адрес шлюза."""
+    mock_request.return_value = Mock(
+        content=b"redirect",
+        status_code=302,
+        headers={"Location": "http://user-profile-service:5000/user/login"},
+    )
+    response = client.get("/user/profile", base_url="http://localhost:8080")
+    assert response.headers["Location"] == "http://localhost:8080/user/login"

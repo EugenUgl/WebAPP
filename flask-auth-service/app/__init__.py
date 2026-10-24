@@ -1,28 +1,30 @@
 import os
 
 from flask import Flask
-from flask_login import LoginManager
 from flask_sqlalchemy import SQLAlchemy
+from shared_auth import apply_identity_config, init_identity
 
 db = SQLAlchemy()
-login_manager = LoginManager()
 
 
 def create_app():
     app = Flask(__name__)
-    app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-key-change-me")
-    # База данных будет сохраняться внутри контейнера (или подключенного тома).
-    # В тестах задаётся через DATABASE_URL (например, sqlite:////tmp/test.db).
-    app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
-        "DATABASE_URL", "sqlite:///microservice_users.db"
+    apply_identity_config(
+        app,
+        secret_key=os.environ.get("SECRET_KEY", "dev-secret-key-change-me"),
+        password_salt=os.environ.get("SECURITY_PASSWORD_SALT", "dev-password-salt-change-me"),
+        # В тестах задаётся через DATABASE_URL (например, sqlite:////tmp/test.db).
+        database_uri=os.environ.get("DATABASE_URL", "sqlite:////data/app.db"),
+        extra={
+            # Вход и регистрация реализованы своими маршрутами, поэтому
+            # стандартные страницы Flask-Security не регистрируются.
+            "SECURITY_REGISTERABLE": False,
+            "SECURITY_CHANGEABLE": False,
+        },
     )
-    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-
     db.init_app(app)
-    login_manager.init_app(app)
-    login_manager.login_view = "auth.login"
+    init_identity(app, db, register_blueprint=False)
 
-    # Регистрируем маршруты (Blueprint)
     from .routes import auth as auth_blueprint
 
     app.register_blueprint(auth_blueprint)

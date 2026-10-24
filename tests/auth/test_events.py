@@ -3,15 +3,22 @@ from unittest.mock import patch
 from flask_auth_service import events
 
 
-@patch("flask_auth_service.events._publish_message")
-def test_publish_user_registered_delegates_to_async(mock_async):
-    """Синхронная обертка вызывает асинхронную функцию с тем же username."""
+@patch("flask_auth_service.events.publish")
+def test_publish_user_registered_sends_expected_payload(mock_publish):
+    """Событие регистрации отправляется в правильный subject с username."""
     events.publish_user_registered("alice")
-    mock_async.assert_called_once_with("alice")
+    mock_publish.assert_called_once_with(events.SUBJECT, {"username": "alice"})
 
 
-@patch("flask_auth_service.events._publish_message", side_effect=Exception("nats down"))
-def test_publish_user_registered_swallows_errors(mock_async):
-    """Сбой NATS не должен прерывать регистрацию (ошибка логируется)."""
-    # Не должно бросать исключение наружу
-    events.publish_user_registered("alice")
+def test_wrapper_delegates_to_shared_publish():
+    """Обёртка сервиса не содержит собственной логики работы с брокером.
+
+    Обработка ошибок NATS сосредоточена в `shared_auth.events.publish` и
+    проверяется в tests/shared_auth/test_events.py.
+    """
+    assert events.publish.__module__ == "shared_auth.events"
+
+
+def test_subject_matches_contract():
+    """Subject события соответствует контракту `user.registered`."""
+    assert events.SUBJECT == "user.registered"

@@ -30,6 +30,7 @@ HTML_INDEX = """
         <p>Авторизация обрабатывается другим микросервисом (Auth Backend) через API Gateway.</p>
         <a href="/login" class="btn">Войти</a>
         <a href="/register" class="btn">Зарегистрироваться</a>
+                <a href="/user/profile" class="btn">Личный кабинет</a>
     </div>
 </body>
 </html>

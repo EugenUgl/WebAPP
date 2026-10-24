@@ -1,13 +1,19 @@
 # app/routes.py
 from flask import Blueprint, flash, redirect, render_template_string, request, url_for
-from flask_login import login_required, login_user, logout_user
-from werkzeug.security import check_password_hash, generate_password_hash
+from flask_security import logout_user, verify_password
+from shared_auth import create_user, get_datastore, login_and_commit
 
 from . import db
 from .events import publish_user_registered  # <-- Импорт нашей функции
 from .models import User
 
 auth = Blueprint("auth", __name__)
+
+#: Страница личного кабинета живёт в отдельном микросервисе (user-profile-service).
+PROFILE_PATH = "/user/profile"
+
+#: Атрибуты, по которым разрешён вход (совпадают с настройками Flask-Security).
+IDENTITY_ATTRIBUTES = ("username", "email")
 
 # --- HTML-шаблоны ---
 
@@ -22,6 +28,7 @@ HTML_REGISTER = """
     {% endwith %}
     <form method="POST">
         <input type="text" name="username" placeholder="Логин" required><br><br>
+        <input type="email" name="email" placeholder="Email" required><br><br>
         <input type="password" name="password" placeholder="Пароль" required><br><br>
         <button type="submit">Зарегистрироваться</button>
     </form>
@@ -40,7 +47,7 @@ HTML_LOGIN = """
       {% if messages %}{% for msg in messages %}<p style="color: red;">{{ msg }}</p>{% endfor %}{% endif %}
     {% endwith %}
     <form method="POST">
-        <input type="text" name="username" placeholder="Логин" required><br><br>
+        <input type="text" name="username" placeholder="Логин или Email" required><br><br>
         <input type="password" name="password" placeholder="Пароль" required><br><br>
         <button type="submit">Войти</button>
     </form>
@@ -49,34 +56,42 @@ HTML_LOGIN = """
 </html>
 """
 
-HTML_DASHBOARD = """
-<!DOCTYPE html>
-<html>
-<head><title>Личный кабинет</title></head>
-<body style="font-family: Arial, sans-serif; margin: 40px;">
-    <h2>Личный кабинет микросервиса</h2>
-    <p>Привет, <strong>{{ current_user.username }}</strong>!</p>
-    <p>Вы успешно авторизованы в Docker-контейнере.</p>
-    <a href="{{ url_for('auth.logout') }}">Выйти из аккаунта</a>
-</body>
-</html>
-"""
-
 # --- Маршруты ---
+
+
+def _find_user_by_identity(value):
+    """Найти пользователя по логину или email."""
+    for attribute in IDENTITY_ATTRIBUTES:
+        user = User.query.filter(getattr(User, attribute) == value).first()
+        if user:
+            return user
+    return None
 
 
 @auth.route("/register", methods=["GET", "POST"])
 def register():
     if request.method == "POST":
-        username = request.form.get("username").strip()
-        password = request.form.get("password")
+        username = request.form.get("username", "").strip()
+        email = request.form.get("email", "").strip()
+        password = request.form.get("password", "")
+
+        if not username or not email or not password:
+            flash("Заполните логин, email и пароль!")
+            return redirect(url_for("auth.register"))
 
         if User.query.filter_by(username=username).first():
             flash("Этот логин уже занят!")
             return redirect(url_for("auth.register"))
 
-        new_user = User(username=username, password_hash=generate_password_hash(password))
-        db.session.add(new_user)
+        if User.query.filter_by(email=email).first():
+            flash("Этот email уже зарегистрирован!")
+            return redirect(url_for("auth.register"))
+
+        # Пользователь создаётся через датастор Flask-Security: он проставляет
+        # обязательные `active` и `fs_uniquifier`. Обёртка `create_user` из
+        # shared_auth дополнительно хеширует пароль — сам датастор сохранил бы
+        # переданное значение как есть.
+        new_user = create_user(get_datastore(), username=username, email=email, password=password)
         db.session.commit()
 
         # Отправляем событие в NATS
@@ -91,26 +106,21 @@ def register():
 @auth.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        username = request.form.get("username").strip()
-        password = request.form.get("password")
-        user = User.query.filter_by(username=username).first()
+        identity = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        user = _find_user_by_identity(identity)
 
-        if user and check_password_hash(user.password_hash, password):
-            login_user(user)
-            return redirect(url_for("auth.dashboard"))
+        if user and verify_password(password, user.password):
+            # Вход выполняется обёрткой из shared_auth: она кладёт в сессию
+            # идентификатор, который понимает и сервис личного кабинета.
+            login_and_commit(db, user, authn_via=["password"])
+            return redirect(PROFILE_PATH)
         flash("Неверный логин или пароль!")
 
     return render_template_string(HTML_LOGIN)
 
 
-@auth.route("/dashboard")
-@login_required
-def dashboard():
-    return render_template_string(HTML_DASHBOARD)
-
-
 @auth.route("/logout")
-@login_required
 def logout():
     logout_user()
     return redirect(url_for("auth.login"))
