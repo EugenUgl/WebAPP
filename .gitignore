@@ -35,3 +35,12 @@ flask-auth-service/instance/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# --- .NET / .NET Aspire ---
+# Артефакты сборки AppHost
+bin/
+obj/
+*.user
+*.suo
+# Локальный конфиг Aspire CLI
+aspire.config.json

@@ -17,6 +17,11 @@ WebAPP/
 │   └── gateway/
 │       ├── test_gateway.py
 │       └── requirements-test.txt
+├── WebApp.AppHost/          # .NET Aspire AppHost (оркестратор для разработки)
+│   ├── Program.cs           # Топология: 3 Python-сервиса + NATS
+│   ├── WebApp.AppHost.csproj
+│   ├── GlobalUsings.cs
+│   └── Properties/launchSettings.json
 ├── gateway/                 # API Gateway (точка входа)
 │   ├── Dockerfile           # Образ для запуска шлюза
 │   ├── Dockerfile.test      # Образ для прогона тестов шлюза
@@ -47,19 +52,38 @@ WebAPP/
 
 ## 🐳 Сборка и запуск
 
-Сборка основного окружения:
+### Вариант 1 — Docker Compose (полный контейнерный режим)
 
 ```bash
 docker compose up --build -d
 ```
 
-Прогон тестов API Gateway в изолированном контейнере:
+Приложение: **http://localhost:8080**
+
+### Вариант 2 — .NET Aspire (локальная разработка)
+
+Запускает Python-сервисы прямо на хосте в их `.venv`, а NATS — в контейнере.
+
+```bash
+python -m venv flask-auth-service/.venv
+python -m venv frontend-service/.venv
+python -m venv gateway/.venv
+
+dotnet run --project WebApp.AppHost
+```
+
+Приложение: **http://localhost:8080**, панель мониторинга: **http://localhost:15001**
+
+Подробнее — [описание Aspire AppHost](services/aspire-apphost.md).
+
+### Прогон тестов API Gateway
 
 ```bash
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 ```
 
 Все версии базовых образов и Python-зависимостей зафиксированы (`FROM python:3.11.9-slim`, `requirements.txt` с точными версиями) — это требование [CONTRIBUTING.md](../CONTRIBUTING.md) о воспроизводимости сборок. NATS имеет `healthcheck`, а `auth-backend` и `frontend-service` стартуют только после того, как брокер станет здоровым (`depends_on: condition: service_healthy`).
+
 
 
 ## 🧩 Компонентная UML-диаграмма (Component Diagram)

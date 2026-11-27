@@ -4,6 +4,17 @@ import nats
 import json
 import threading
 import logging
+import os
+
+# Адрес брокера. Приоритет источников:
+#   NATS_URL — явная переменная (Docker Compose, локальный запуск);
+#   ConnectionStrings__nats — строка подключения, которую инжектит .NET Aspire
+#   через WithReference(nats) и которая содержит логин и пароль.
+NATS_URL = (
+    os.environ.get("NATS_URL")
+    or os.environ.get("ConnectionStrings__nats")
+    or "nats://nats:4222"
+)
 
 app = Flask(__name__)
 
@@ -43,7 +54,7 @@ async def listen_to_nats():
     # Даем NATS время на запуск
     await asyncio.sleep(3)
     try:
-        nc = await nats.connect("nats://nats:4222")
+        nc = await nats.connect(NATS_URL, connect_timeout=2.0)
         js = nc.jetstream()
 
         # Подписываемся на поток. Durable означает, что мы запомним,
@@ -83,4 +94,6 @@ def index():
     return render_template_string(HTML_INDEX)
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
+    # В Docker Compose — 5000, в .NET Aspire AppHost передаёт порт через переменную PORT.
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host='0.0.0.0', port=port)

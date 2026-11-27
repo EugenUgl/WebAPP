@@ -1,11 +1,17 @@
+import os
+import logging
+
 from flask import Flask, request, Response
 import requests
 
 app = Flask(__name__)
+logging.basicConfig(level=logging.INFO)
 
-# Адреса наших внутренних сервисов
-AUTH_SERVICE_URL = "http://auth-backend:5000"
-FRONTEND_SERVICE_URL = "http://frontend-service:5000"
+# Адреса внутренних сервисов.
+# В Docker Compose подставляются имена контейнеров, в .NET Aspire — реальные
+# адреса, которые AppHost передаёт через переменные окружения.
+AUTH_SERVICE_URL = os.environ.get("AUTH_SERVICE_URL", "http://auth-backend:5000")
+FRONTEND_SERVICE_URL = os.environ.get("FRONTEND_SERVICE_URL", "http://frontend-service:5000")
 
 @app.route('/', defaults={'path': ''}, methods=['GET', 'POST', 'PUT', 'DELETE'])
 @app.route('/<path:path>', methods=['GET', 'POST', 'PUT', 'DELETE'])
@@ -47,4 +53,6 @@ def proxy(path):
         return "<h1>Error 502: Bad Gateway. Один из внутренних сервисов недоступен.</h1>", 502
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=80)
+    # В Docker-контейнере слушаем 80, в .NET Aspire AppHost передаёт порт через PORT.
+    port = int(os.environ.get("PORT", "80"))
+    app.run(host='0.0.0.0', port=port)

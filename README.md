@@ -4,6 +4,8 @@
 
 ## 🚀 Быстрый старт
 
+### Вариант 1 — Docker Compose
+
 1. Убедитесь, что у вас установлен и запущен **Docker Desktop**.
 2. В корне проекта (где лежит `docker-compose.yml`) выполните:
    ```bash
@@ -14,6 +16,24 @@
    ```bash
    docker compose logs -f frontend-service
    ```
+
+### Вариант 2 — .NET Aspire (для локальной разработки)
+
+Требуется **.NET SDK 10.0+** и **Python 3.11+** на хосте.
+
+1. Создайте виртуальные окружения (один раз):
+   ```bash
+   python -m venv flask-auth-service/.venv
+   python -m venv frontend-service/.venv
+   python -m venv gateway/.venv
+   ```
+2. Запустите AppHost:
+   ```bash
+   dotnet run --project WebApp.AppHost
+   ```
+3. Приложение: **http://localhost:8080**, панель мониторинга Aspire: **http://localhost:15001**.
+
+Подробнее — [docs/services/aspire-apphost.md](docs/services/aspire-apphost.md).
 
 ## 🧪 Тесты
 
@@ -37,6 +57,7 @@ SQLite-база создаётся автоматически при перво�
     *   [API Gateway](docs/services/gateway.md)
     *   [Auth Backend](docs/services/auth-service.md)
     *   [Frontend Service](docs/services/frontend-service.md)
+    *   [.NET Aspire AppHost (оркестратор)](docs/services/aspire-apphost.md)
 
 ## 🛠 Технологический стек
 *   **Язык:** Python 3.11 (базовый образ `python:3.11.9-slim`)
@@ -46,6 +67,8 @@ SQLite-база создаётся автоматически при перво�
 *   **Аутентификация:** Flask-Login 0.6.3
 *   **Брокер сообщений:** NATS 2.14 (JetStream), клиент `nats-py` 2.9.0
 *   **Тесты:** pytest 8.2.0, pytest-mock 3.14.0
+*   **Оркестрация (dev):** .NET Aspire 17.0.0 на .NET 10
 *   **Контейнеризация:** Docker, Docker Compose
 
 Все версии зависимостей зафиксированы в `requirements.txt` каждого сервиса, чтобы сборки были воспроизводимыми.
+
