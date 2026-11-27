@@ -1,0 +1,37 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# --- Тесты / линтеры ---
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Данные сервисов (Database per Service) ---
+# SQLite-базы не хранятся в git: они создаются при старте контейнера
+# и сохраняются в volume ./flask-auth-service/instance
+flask-auth-service/instance/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# --- Локальные секреты ---
+.env
+.env.*
+
+# --- IDE / ОС ---
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
