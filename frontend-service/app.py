@@ -5,6 +5,7 @@ import json
 import threading
 import logging
 import os
+import time
 
 # Адрес брокера. Приоритет источников:
 #   NATS_URL — явная переменная (Docker Compose, локальный запуск);
@@ -15,6 +16,12 @@ NATS_URL = (
     or os.environ.get("ConnectionStrings__nats")
     or "nats://nats:4222"
 )
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] [Frontend] %(message)s",
+)
+logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
 
@@ -44,45 +51,113 @@ HTML_INDEX = """
 
 # --- Логика слушателя NATS JetStream ---
 
+STREAM_NAME = "USER_EVENTS"
+SUBJECT = "user.registered"
+DURABLE_NAME = "frontend_consumer"
+
+# Подключение к NATS не блокирует старт Flask: слушатель переподключается
+# в фоне с нарастающей паузой, пока брокер или стрим не станут доступны.
+RECONNECT_DELAY_MIN = 1.0
+RECONNECT_DELAY_MAX = 30.0
+
+
 async def message_handler(msg):
-    data = json.loads(msg.data.decode())
-    print(f"\n[Frontend] 🎉 ПОЛУЧЕНО СОБЫТИЕ от NATS JetStream!")
-    print(f"[Frontend] Новый пользователь: {data.get('username')}\n")
-    await msg.ack() # Подтверждаем обработку сообщения
-
-async def listen_to_nats():
-    # Даем NATS время на запуск
-    await asyncio.sleep(3)
     try:
-        nc = await nats.connect(NATS_URL, connect_timeout=2.0)
-        js = nc.jetstream()
-
-        # Подписываемся на поток. Durable означает, что мы запомним,
-        # на каком сообщении остановились, если контейнер перезагрузится.
-        sub = await js.pull_subscribe(
-            subject="user.registered",
-            durable="frontend_consumer",
-            stream="USER_EVENTS"
-        )
-        print("[Frontend] Успешно подключились к NATS. Слушаем события...")
-        
-        while True:
-            try:
-                # Ждем до 1 секунды пачку из 1 сообщения
-                msgs = await sub.fetch(batch=1, timeout=1)
-                for msg in msgs:
-                    await message_handler(msg)
-            except asyncio.TimeoutError:
-                continue # Сообщений нет, идем на новый круг
-            except Exception as e:
-                print(f"Ошибка в цикле слушателя: {e}")
-                await asyncio.sleep(1)
+        data = json.loads(msg.data.decode())
+        logger.info("Получено событие %s: новый пользователь %s", msg.subject, data.get("username"))
     except Exception as e:
-        print(f"[Frontend] Не удалось подключиться к NATS: {e}")
+        logger.error("Не удалось разобрать сообщение из NATS: %s", e)
+    # Подтверждаем обработку даже при ошибке разбора, иначе сообщение
+    # будет бесконечно переотправляться (poison message).
+    await msg.ack()
+
+
+async def ensure_stream(js) -> None:
+    """Создаёт стрим USER_EVENTS, если его ещё нет.
+
+    Раньше стрим создавал только auth-backend при публикации события. Если
+    frontend-service стартовал первым, `pull_subscribe` падал с ошибкой
+    «stream not found», поток слушателя умирал, и все события терялись.
+    Теперь подписчик сам гарантирует наличие стрима — сервисы не зависят
+    от порядка запуска.
+    """
+    try:
+        await js.stream_info(STREAM_NAME)
+    except Exception:
+        try:
+            await js.add_stream(name=STREAM_NAME, subjects=[SUBJECT])
+            logger.info("Стрим %s создан подписчиком", STREAM_NAME)
+        except Exception as e:
+            # Наиболее вероятная причина — стрим успел создать другой сервис.
+            logger.debug("Стрим %s уже существует или создаётся: %s", STREAM_NAME, e)
+
+
+async def subscribe_loop() -> None:
+    """Бесконечный цикл: подключение, подписка и получение сообщений."""
+    delay = RECONNECT_DELAY_MIN
+
+    while True:
+        nc = None
+        try:
+            nc = await nats.connect(NATS_URL, connect_timeout=2.0)
+            js = nc.jetstream()
+
+            await ensure_stream(js)
+
+            # Durable-консьюмер: запоминает, на каком сообщении остановились,
+            # поэтому события не теряются при перезапуске контейнера.
+            sub = await js.pull_subscribe(
+                subject=SUBJECT,
+                durable=DURABLE_NAME,
+                stream=STREAM_NAME,
+            )
+            logger.info("Подключились к NATS, слушаем %s (durable=%s)", SUBJECT, DURABLE_NAME)
+            delay = RECONNECT_DELAY_MIN  # успешная подписка — сбрасываем паузу
+
+            while True:
+                try:
+                    msgs = await sub.fetch(batch=1, timeout=1)
+                    for msg in msgs:
+                        await message_handler(msg)
+                except TimeoutError:
+                    # Сообщений нет — нормальная ситуация, просто идём дальше.
+                    # nats-py поднимает встроенный TimeoutError (asyncio.TimeoutError
+                    # является его псевдонимом в Python 3.11+, поэтому ловим оба).
+                    continue
+                except Exception as e:
+                    # Ошибка на уровне подписки (например, удалён консьюмер или
+                    # потеряно соединение). Пробрасываем наверх, чтобы
+                    # пересоздать подключение и подписку.
+                    raise RuntimeError(f"Ошибка получения сообщений: {e}") from e
+
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(
+                "Слушатель NATS недоступен (%s). Повтор через %.0f с", e, delay
+            )
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, RECONNECT_DELAY_MAX)
+        finally:
+            if nc is not None:
+                try:
+                    await nc.close()
+                except Exception:
+                    pass
+
 
 def run_nats_listener():
-    # Запускаем бесконечный асинхронный цикл в отдельном потоке
-    asyncio.run(listen_to_nats())
+    """Запуск слушателя в отдельном потоке (не блокирует Flask)."""
+    while True:
+        try:
+            asyncio.run(subscribe_loop())
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            # Сюда попадаем только при критической ошибке самого цикла.
+            logger.error("Слушатель NATS остановлен: %s. Перезапуск...", e)
+            time.sleep(2)
+
 
 # Стартуем фоновый поток ДО запуска Flask
 threading.Thread(target=run_nats_listener, daemon=True).start()

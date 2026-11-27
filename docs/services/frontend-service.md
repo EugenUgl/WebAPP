@@ -8,20 +8,46 @@
 *   Подписка на поток `USER_EVENTS` в NATS JetStream (с использованием Durable Consumer).
 *   Обработка события `user.registered` (в текущей реализации — логирование, в будущем — отправка приветственных писем или создание профиля).
 
-## UML: Диаграмма последовательности (Обработка события)
+## 🔁 Устойчивость подписчика
+
+Сервис не зависит от порядка запуска и от доступности брокера:
+
+*   **Стрим создаёт сам подписчик.** Если `USER_EVENTS` ещё не существует (auth-backend не успел опубликовать ни одного события), `ensure_stream()` создаёт его через `add_stream` перед подпиской. Раньше подписка падала с `stream not found`, поток слушателя умирал, и все последующие события терялись.
+*   **Переподключение с возрастающей паузой** (1 → 2 → 4 … до 30 с). При падении NATS слушатель логирует предупреждение и переподключается; после восстановления брокера стрим и durable-подписка пересоздаются автоматически.
+*   **Отсутствие сообщений — не ошибка.** `fetch(timeout=1)` штатно поднимает `TimeoutError`, который перехватывается и не считается сбоем.
+*   **Poison message не зацикливается.** Если payload не удаётся разобрать как JSON, сообщение всё равно подтверждается (`ack`), чтобы не блокировать очередь.
+*   **Фоновый поток не блокирует Flask.** Слушатель работает в отдельном демон-потоке; лендинг отдаётся независимо от состояния брокера.
+
+## UML: Диаграмма последовательности (Запуск и обработка события)
 
 ```mermaid
 sequenceDiagram
-    participant NATS as NATS JetStream
     participant FE as Frontend Service
+    participant NATS as NATS JetStream
+    participant Auth as Auth Backend
     participant Log as System Log
-    
-    NATS->>FE: Push / Fetch события user.registered
-    activate FE
-    FE->>FE: Десериализация JSON (json.loads)
-    FE->>Log: Вывод: "Новый пользователь: {username}"
-    FE->>NATS: ACK (Подтверждение получения)
-    deactivate FE
+
+    Note over FE,NATS: Старт сервиса (возможен ДО auth-backend)
+    FE->>NATS: connect (connect_timeout=2s)
+    alt Соединение не удалось
+        FE->>Log: WARNING, повтор через 1→2→4…30 с
+    else Соединение установлено
+        FE->>NATS: stream_info("USER_EVENTS")
+        alt Стрима нет
+            FE->>NATS: add_stream("USER_EVENTS")
+            FE->>Log: INFO "Стрим создан подписчиком"
+        end
+        FE->>NATS: pull_subscribe(durable=frontend_consumer)
+        FE->>Log: INFO "Слушаем user.registered"
+    end
+
+    Note over Auth,NATS: Позже публикуется событие
+    Auth->>NATS: publish user.registered {username}
+
+    NATS->>FE: fetch → сообщение
+    FE->>FE: json.loads
+    FE->>Log: INFO "Новый пользователь: {username}"
+    FE->>NATS: ack
 ```
 
 ## 🛠 Технологический стек и стиль кода (Coding Style)
