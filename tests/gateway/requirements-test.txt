@@ -1,4 +1,7 @@
+# Зависимости для тестов gateway.
+# Список дублирует gateway/requirements-test.txt (используется образом gateway/Dockerfile.test);
+# держите оба файла синхронными.
 pytest==8.2.0
 pytest-mock==3.14.0
-flask==3.0.3
+Flask==3.0.3
 requests==2.31.0

@@ -15,6 +15,18 @@
    docker compose logs -f frontend-service
    ```
 
+## 🧪 Тесты
+
+Тесты API Gateway запускаются в отдельном контейнере:
+
+```bash
+docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
+```
+
+## 🗄 Данные
+
+SQLite-база создаётся автоматически при первом старте `auth-backend` и сохраняется в `flask-auth-service/instance/` (примонтированный том). В git база не попадает — см. `.gitignore`.
+
 ## 📚 Документация
 
 Вся подробная документация проекта находится в папке `docs/`:
@@ -27,9 +39,13 @@
     *   [Frontend Service](docs/services/frontend-service.md)
 
 ## 🛠 Технологический стек
-*   **Язык:** Python 3.11
+*   **Язык:** Python 3.11 (базовый образ `python:3.11.9-slim`)
 *   **Веб-фреймворк:** Flask 3.0.3
+*   **HTTP-клиент (шлюз):** requests 2.31.0
 *   **ORM:** Flask-SQLAlchemy 3.1.1
 *   **Аутентификация:** Flask-Login 0.6.3
-*   **Брокер сообщений:** NATS 2.14 (JetStream)
+*   **Брокер сообщений:** NATS 2.14 (JetStream), клиент `nats-py` 2.9.0
+*   **Тесты:** pytest 8.2.0, pytest-mock 3.14.0
 *   **Контейнеризация:** Docker, Docker Compose
+
+Все версии зависимостей зафиксированы в `requirements.txt` каждого сервиса, чтобы сборки были воспроизводимыми.

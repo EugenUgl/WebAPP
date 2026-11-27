@@ -1,20 +1,21 @@
-# 1. Используем официальный легкий образ Python
-FROM python:3.11-slim
+# --- Auth Backend Service ---
+FROM python:3.11.9-slim
 
-# 2. Устанавливаем рабочую директорию внутри контейнера
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
 WORKDIR /app
 
-# 3. Копируем файл зависимостей
+# Слой зависимостей отдельно от кода — кешируется между сборками
 COPY requirements.txt .
-
-# 4. Устанавливаем библиотеки во внутреннюю систему Docker
 RUN pip install --no-cache-dir --trusted-host pypi.org --trusted-host pypi.pythonhosted.org --trusted-host files.pythonhosted.org -r requirements.txt
 
-# 5. Копируем весь остальной код проекта в контейнер
+# Код приложения
 COPY . .
 
-# 6. Открываем порт 5000 для внешнего мира
 EXPOSE 5000
 
-# 7. Команда для запуска приложения
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 \
+    CMD python -c "import socket; socket.create_connection(('127.0.0.1', 5000), 2)" || exit 1
+
 CMD ["python", "run.py"]

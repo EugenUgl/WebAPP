@@ -1,0 +1,20 @@
+# Не отправляйте в контекст сборки лишние файлы
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Локальные данные и секреты
+instance/
+*.db
+*.db-journal
+.env
+.env.*
+
+# IDE
+.idea/
+.vscode/
+
+# Служебное
+Dockerfile
+.dockerignore

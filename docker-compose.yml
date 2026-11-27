@@ -10,6 +10,7 @@ services:
       - frontend-service
     networks:
       - microservice_network
+    restart: unless-stopped
 
   nats:
     image: nats:2.14-alpine
@@ -18,8 +19,15 @@ services:
       - "4222:4222"
       - "8222:8222"
     command: "-js -m 8222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
     networks:
       - microservice_network
+    restart: unless-stopped
 
   auth-backend:
     build:
@@ -28,18 +36,22 @@ services:
     volumes:
       - ./flask-auth-service/instance:/app/instance
     depends_on:
-      - nats
+      nats:
+        condition: service_healthy
     networks:
       - microservice_network
+    restart: unless-stopped
 
   frontend-service:
     build:
       context: ./frontend-service
     container_name: microservice-frontend
     depends_on:
-      - nats
+      nats:
+        condition: service_healthy
     networks:
       - microservice_network
+    restart: unless-stopped
 
 networks:
   microservice_network:

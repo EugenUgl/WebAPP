@@ -6,14 +6,29 @@
 
 ```text
 WebAPP/
-├── docker-compose.yml       # Оркестрация контейнеров
+├── docker-compose.yml       # Оркестрация контейнеров (основное окружение)
+├── docker-compose.test.yml  # Отдельное окружение для запуска тестов gateway
+├── .dockerignore            # Исключения для контекста сборки (корень проекта)
+├── .gitignore               # Что не хранится в git (БД, кеши, секреты)
 ├── README.md                # Главная страница документации
+├── CONTRIBUTING.md          # Правила разработки
 ├── docs/                    # Данная папка с документацией
+├── tests/                   # Тесты (tests/gateway — для API Gateway)
+│   └── gateway/
+│       ├── test_gateway.py
+│       └── requirements-test.txt
 ├── gateway/                 # API Gateway (точка входа)
-│   ├── Dockerfile
+│   ├── Dockerfile           # Образ для запуска шлюза
+│   ├── Dockerfile.test      # Образ для прогона тестов шлюза
+│   ├── .dockerignore
+│   ├── __init__.py          # Делает gateway пакетом (для импорта в тестах)
+│   ├── requirements.txt     # Flask + requests (версии зафиксированы)
+│   ├── requirements-test.txt
 │   └── gateway.py
 ├── frontend-service/        # Микросервис UI
 │   ├── Dockerfile
+│   ├── .dockerignore
+│   ├── requirements.txt     # Flask + nats-py (версии зафиксированы)
 │   └── app.py
 └── flask-auth-service/      # Микросервис авторизации
     ├── app/
@@ -22,9 +37,30 @@ WebAPP/
     │   ├── models.py        # Модель User
     │   └── routes.py        # HTTP-маршруты
     ├── Dockerfile
+    ├── .dockerignore
+    ├── instance/            # Том с SQLite-БД (в git не хранится)
     ├── requirements.txt
     └── run.py
 ```
+
+> **Примечание:** база данных SQLite (`flask-auth-service/instance/`) в git не хранится — она создаётся автоматически при старте контейнера и сохраняется в примонтированном томе.
+
+## 🐳 Сборка и запуск
+
+Сборка основного окружения:
+
+```bash
+docker compose up --build -d
+```
+
+Прогон тестов API Gateway в изолированном контейнере:
+
+```bash
+docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
+```
+
+Все версии базовых образов и Python-зависимостей зафиксированы (`FROM python:3.11.9-slim`, `requirements.txt` с точными версиями) — это требование [CONTRIBUTING.md](../CONTRIBUTING.md) о воспроизводимости сборок. NATS имеет `healthcheck`, а `auth-backend` и `frontend-service` стартуют только после того, как брокер станет здоровым (`depends_on: condition: service_healthy`).
+
 
 ## 🧩 Компонентная UML-диаграмма (Component Diagram)
 

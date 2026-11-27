@@ -44,3 +44,17 @@ sequenceDiagram
     *   Поскольку сервис небольшой, основной упор делается на обработку исключений (try/except) при сетевых запросах (`requests.exceptions.ConnectionError`).
     *   Функции и переменные: `snake_case`.
 *   **Особенности:** Запрещено использовать тяжелые ORM или базы данных внутри шлюза. Шлюз должен оставаться максимально быстрым и "тонким".
+
+## 🧪 Тестирование
+
+Тесты шлюза лежат в `tests/gateway/test_gateway.py` (pytest + `unittest.mock`). Модуль импортируется как `gateway.gateway`, поэтому каталог `gateway/` оформлен пакетом (`__init__.py`).
+
+Прогон в контейнере:
+
+```bash
+docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
+```
+
+Образ для тестов — `gateway/Dockerfile.test`. Контекст сборки — корень проекта (нужны одновременно `gateway/` и `tests/`), зависимости — `gateway/requirements.txt` + `gateway/requirements-test.txt` (точные версии).
+
+Покрытые сценарии: маршрутизация `/` → frontend и остальных путей → auth, проброс заголовков (кроме `Host`), переписывание `Location`, ответ `502` при `ConnectionError`, передача тела запроса.

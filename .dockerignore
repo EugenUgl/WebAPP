@@ -1,0 +1,21 @@
+# Контекст сборки — корень проекта (см. docker-compose.test.yml).
+# Копируютcя только gateway/ и tests/ (явные COPY в gateway/Dockerfile.test).
+__pycache__/
+**/__pycache__/
+*.py[cod]
+**/*.py[cod]
+.pytest_cache/
+**/.pytest_cache/
+
+.git/
+.gitignore
+.idea/
+.vscode/
+docs/
+
+# Локальные данные и секреты не должны попадать в образ
+flask-auth-service/instance/
+*.db
+*.db-journal
+.env
+.env.*

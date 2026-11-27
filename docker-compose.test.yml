@@ -1,12 +1,10 @@
-version: "3.9"
-
+# Тестовое окружение: собирает образ gateway и запускает pytest.
+# Запуск: docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 services:
   gateway-tests:
     build:
+      # Контекст — корень проекта: нужны и gateway/, и tests/
       context: .
       dockerfile: gateway/Dockerfile.test
-    volumes:
-      - ./gateway:/app/gateway
-      - ./tests:/app/tests
     working_dir: /app
-    command: pytest tests/gateway -v
+    command: ["pytest", "tests/gateway", "-v", "--tb=short"]

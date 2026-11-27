@@ -1,0 +1,8 @@
+# Игнорирование для контекста сборки gateway/ (docker-compose.yml: context: ./gateway)
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+Dockerfile
+Dockerfile.test
+.dockerignore
