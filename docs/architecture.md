@@ -1,4 +1,4 @@
-# 🏗 Архитектура проекта
+﻿# 🏗 Архитектура проекта
 
 Этот документ описывает общую структуру проекта, логическое и физическое взаимодействие компонентов.
 
@@ -62,17 +62,13 @@ docker compose up --build -d
 
 ### Вариант 2 — .NET Aspire (локальная разработка)
 
-Запускает Python-сервисы прямо на хосте в их `.venv`, а NATS — в контейнере.
+Запускает Python-сервисы прямо на хосте в их `.venv`, а NATS — в контейнере. Виртуальные окружения и зависимости создаются автоматически.
 
 ```bash
-python -m venv flask-auth-service/.venv
-python -m venv frontend-service/.venv
-python -m venv gateway/.venv
-
 dotnet run --project WebApp.AppHost
 ```
 
-Приложение: **http://localhost:8080**, панель мониторинга: **http://localhost:15001**
+Приложение: **http://localhost:8080**, панель мониторинга: **http://localhost:15101**
 
 Подробнее — [описание Aspire AppHost](services/aspire-apphost.md).
 

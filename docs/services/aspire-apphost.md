@@ -1,4 +1,4 @@
-# 🐳 .NET Aspire AppHost
+﻿# 🐳 .NET Aspire AppHost
 
 ## Описание
 
@@ -32,25 +32,51 @@
 
 ## 🚀 Запуск
 
-### 1. Создать виртуальные окружения Python (один раз)
-
-```bash
-python -m venv flask-auth-service/.venv
-python -m venv frontend-service/.venv
-python -m venv gateway/.venv
-```
-
-### 2. Запустить AppHost
+### Единственный шаг
 
 ```bash
 dotnet run --project WebApp.AppHost
 ```
 
-Панель мониторинга: **http://localhost:15001** (профиль `http`) или **https://localhost:17001** (профиль `https`).
+Виртуальные окружения `.venv` и зависимости из `requirements.txt` **готовятся автоматически** — вручную ничего создавать не нужно.
 
-### 3. Открыть приложение
+Панель мониторинга: **http://localhost:15101** (профиль `http`) или **https://localhost:17101** (профиль `https`).
 
-**http://localhost:8080** — точка входа (API Gateway).
+Приложение: **http://localhost:8080** — точка входа (API Gateway).
+
+> **Если `python` не найден.** Поиск интерпретатора идёт в таком порядке:
+>
+> 1. Переменная `PYTHON_EXE` (если задана);
+> 2. Каталоги из `PATH`, **кроме** `%LOCALAPPDATA%\Microsoft\WindowsApps`;
+> 3. Стандартные места установки: `%LOCALAPPDATA%\Python\pythoncore-*\`, `%LOCALAPPDATA%\Programs\Python\Python3xx\`, `C:\Python3xx\`.
+>
+> Каждый кандидат реально запускается с `--version` — нерабочие отбрасываются. Если ничего не подошло, AppHost останавливается с понятным сообщением и подсказкой, как задать интерпретатор явно:
+>
+> ```powershell
+> $env:PYTHON_EXE = 'C:\Python312\python.exe'
+> dotnet run --project WebApp.AppHost
+> ```
+
+> ⚠️ **Почему `WindowsApps` исключён.** `python.exe` в этом каталоге — псевдоним Microsoft Store. Он может успешно отвечать на `--version`, однако DCP (оркестратор Aspire) не в состоянии создать для него процесс (`could not assign process to cleanup job: Access is denied`), и шаг создания venv падает.
+
+## ⚙️ Автоматическая подготовка окружения Python
+
+Для каждого из трёх сервисов AppHost регистрирует три ресурса, которые видны в панели:
+
+| Шаг | Ресурс в панели | Команда |
+| :--- | :--- | :--- |
+| 1. Создание venv | `<сервис>-venv` | `python -m venv <сервис>/.venv` |
+| 2. Установка зависимостей | `<сервис>-deps` | `.venv\Scripts\python.exe -m pip install -r requirements.txt` |
+| 3. Запуск приложения | `<сервис>` | `.venv\Scripts\python.exe run.py` (или `app.py` / `gateway.py`) |
+
+Связь шагов обеспечивает `WaitForCompletion`: следующий шаг стартует только после успешного завершения предыдущего (код выхода `0`). Поэтому приложение никогда не запускается с пустым или неполным `.venv`.
+
+**Особенности поведения:**
+
+*   Логи каждого шага доступны в панели Aspire — при ошибке установки видно точное сообщение pip.
+*   `pip install` выполняется идемпотентно: если всё уже установлено, шаг завершается за доли секунды.
+*   Если `.venv` повреждён, шаг `venv` пересоздаст его при следующем запуске.
+*   Шаги исключены из манифеста (`ExcludeFromManifest`) — они существуют только для локальной разработки и не попадают в артефакты развёртывания.
 
 ## 📋 Ресурсы и порты
 
@@ -69,7 +95,7 @@ dotnet run --project WebApp.AppHost
 flowchart TB
     subgraph Host["Хост-машина"]
         Dev[/"dotnet run --project WebApp.AppHost"/]
-        Dash["Панель Aspire<br/>:15001"]
+        Dash["Панель Aspire<br/>:15101"]
 
         subgraph Proc["Процессы Python (.venv)"]
             GW["gateway<br/>:8080"]
@@ -101,17 +127,23 @@ sequenceDiagram
     participant Dev as Разработчик
     participant AH as AppHost
     participant DC as Docker
-    participant PY as Python-сервисы
+    participant PY as Python
 
     Dev->>AH: dotnet run --project WebApp.AppHost
-    AH->>AH: Проверка наличия .venv у сервисов
+    AH->>AH: Поиск python (PYTHON_EXE → PATH)
     AH->>DC: Запуск контейнера nats (WithJetStream)
     DC-->>AH: nats Running
-    AH->>PY: auth-backend (WaitFor nats)
-    AH->>PY: frontend-service (WaitFor nats)
-    AH->>PY: gateway (WaitFor auth, frontend)
-    PY-->>AH: Running
-    AH-->>Dev: Панель http://localhost:15001
+
+    loop Для каждого сервиса
+        AH->>PY: <svc>-venv: python -m venv .venv
+        PY-->>AH: код 0
+        AH->>PY: <svc>-deps: pip install -r requirements.txt
+        PY-->>AH: код 0
+        AH->>PY: <svc>: запуск приложения (WaitForCompletion)
+        PY-->>AH: Running
+    end
+
+    AH-->>Dev: Панель http://localhost:15101
 ```
 
 ## 🔑 Передача переменных окружения

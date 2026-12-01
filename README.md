@@ -1,4 +1,4 @@
-# 🐳 Микросервисная архитектура с Event-Driven подходом
+﻿# 🐳 Микросервисная архитектура с Event-Driven подходом
 
 Учебный проект, демонстрирующий построение отказоустойчивой микросервисной архитектуры с использованием API Gateway, изолированных сервисов и асинхронного брокера сообщений (NATS JetStream).
 
@@ -21,17 +21,13 @@
 
 Требуется **.NET SDK 10.0+** и **Python 3.11+** на хосте.
 
-1. Создайте виртуальные окружения (один раз):
-   ```bash
-   python -m venv flask-auth-service/.venv
-   python -m venv frontend-service/.venv
-   python -m venv gateway/.venv
-   ```
-2. Запустите AppHost:
+1. Запустите AppHost:
    ```bash
    dotnet run --project WebApp.AppHost
    ```
-3. Приложение: **http://localhost:8080**, панель мониторинга Aspire: **http://localhost:15001**.
+2. Приложение: **http://localhost:8080**, панель мониторинга Aspire: **http://localhost:15101**.
+
+Виртуальные окружения `.venv` и зависимости из `requirements.txt` создаются **автоматически** — вручную готовить окружение не нужно. Если `python` не найден в `PATH`, укажите его явно: `$env:PYTHON_EXE = 'C:\Python312\python.exe'`.
 
 Подробнее — [docs/services/aspire-apphost.md](docs/services/aspire-apphost.md).
 
