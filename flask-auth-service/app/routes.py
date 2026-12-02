@@ -1,7 +1,7 @@
 # app/routes.py
 from functools import wraps
 
-from flask import Blueprint, render_template_string, request, redirect, url_for, flash, abort
+from flask import Blueprint, jsonify, render_template_string, request, redirect, url_for, flash, abort
 from flask_login import login_user, login_required, logout_user, current_user
 from sqlalchemy import text
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -59,6 +59,11 @@ HTML_DASHBOARD = """
     <h2>Личный кабинет микросервиса</h2>
     <p>Привет, <strong>{{ current_user.username }}</strong>!</p>
     <p>Вы успешно авторизованы в Docker-контейнере.</p>
+    <p>
+        <a href="/feed/home">Домашняя лента</a>
+        &nbsp;|&nbsp;
+        <a href="/feed">Лента</a>
+    </p>
     {% if current_user.is_admin %}
     <p><a href="{{ url_for('auth.users') }}">Пользователи</a></p>
     {% endif %}
@@ -215,6 +220,25 @@ def set_admin(user_id):
 
     flash(f'Права пользователя {user.username} обновлены.')
     return redirect(url_for('auth.users'))
+
+@auth.route('/internal/me')
+def internal_me():
+    """Кто держит сессию. Снаружи шлюз этот путь не выпускает."""
+    if not current_user.is_authenticated:
+        return jsonify({"error": "unauthorized"}), 401
+    return jsonify({"id": current_user.id, "username": current_user.username})
+
+
+@auth.route('/internal/users/<username>')
+def internal_user(username):
+    """Поиск автора подписки по логину. Снаружи шлюз этот путь не выпускает."""
+    if not current_user.is_authenticated:
+        return jsonify({"error": "unauthorized"}), 401
+    user = User.query.filter_by(username=username).first()
+    if user is None:
+        return jsonify({"error": "not found"}), 404
+    return jsonify({"id": user.id, "username": user.username})
+
 
 @auth.route('/logout')
 @login_required

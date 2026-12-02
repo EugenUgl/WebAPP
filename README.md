@@ -35,7 +35,7 @@
    * **http://localhost:15101** — профиль `http`.
 4. Войдите в панель мониторинга с помощью токена: при запуске AppHost выводит в консоль готовую ссылку вида `https://localhost:17101/login?t=<токен>` (для профиля `http` — `http://localhost:15101/login?t=<токен>`). Достаточно перейти по этой ссылке либо скопировать значение токена в форму входа на странице панели. При каждом перезапуске AppHost создаёт новый токен.
 5. В панели мониторинга:
-   * в разделе **`All resources`** показаны все запущенные ресурсы и их состояние: `postgres`, `usersdb`, `nats`, `flask-auth-service`, `frontend-service`, `gateway`;
+   * в разделе **`All resources`** показаны все запущенные ресурсы и их состояние: `postgres`, `usersdb`, `elasticsearch`, `nats`, `flask-auth-service`, `feed-service`, `frontend-service`, `gateway`;
    * в разделе **`Console logs`** доступны журналы каждого ресурса в реальном времени.
 
 Подробнее — [docs/services/aspire-apphost.md](docs/services/aspire-apphost.md).
@@ -52,6 +52,8 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 
 Данные пользователей хранятся в базе `usersdb` в отдельном контейнере **PostgreSQL** с постоянным томом Docker (`postgres_data` в Docker Compose и том данных `WithDataVolume()` в .NET Aspire). Схема таблиц создаётся автоматически при первом старте сервиса авторизации (`db.create_all()`), а недостающие колонки ролей добавляются в уже существующие базы при старте.
 
+Посты и подписки хранит **Elasticsearch** (индексы `feeds` и `network`, том `es_data`). Их читает сервис ленты.
+
 ## 👑 Роли пользователей
 
 *   **Владелец** — первый зарегистрированный пользователь. Он же администратор, владелец в системе всегда один, его роль нельзя изменить.
@@ -59,6 +61,15 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 *   **Пользователь** — обычная учётная запись без доступа к `/users` (ответ `403`).
 
 Назначать и снимать права администратора может только владелец — кнопками на странице `/users`. Подробнее — [docs/contracts.md](docs/contracts.md).
+
+## Ленты
+
+В личном кабинете у каждого вошедшего пользователя две вкладки:
+
+*   **Домашняя лента** (`/feed/home`) — посты, которые опубликовал он сам.
+*   **Лента** (`/feed`) — посты пользователей, на которых он подписан. Свои посты сюда не входят. Пост виден подписчикам, только если он опубликован после подписки.
+
+Движок — библиотека ElasticFeeds. Подробнее — [docs/services/feed-service.md](docs/services/feed-service.md).
 
 ## 📚 Документация
 
@@ -70,6 +81,7 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
     *   [API Gateway](docs/services/gateway.md)
     *   [Auth Backend](docs/services/auth-service.md)
     *   [Frontend Service](docs/services/frontend-service.md)
+    *   [Сервис ленты](docs/services/feed-service.md)
     *   [.NET Aspire AppHost (оркестратор)](docs/services/aspire-apphost.md)
 
 ## 🛠 Технологический стек
@@ -80,6 +92,7 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 *   **СУБД:** PostgreSQL 16 (образ `postgres:16.4-alpine`), драйвер `psycopg` 3.2.3
 *   **Аутентификация:** Flask-Login 0.6.3
 *   **Брокер сообщений:** NATS 2.14 (JetStream), клиент `nats-py` 2.9.0
+*   **Лента:** ElasticFeeds `stable-9.2.1`, Elasticsearch 9.2.1
 *   **Тесты:** pytest 8.2.0, pytest-mock 3.14.0
 *   **Оркестрация (dev):** .NET Aspire 17.0.0 на .NET 10
 *   **Контейнеризация:** Docker, Docker Compose

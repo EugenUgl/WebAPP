@@ -72,6 +72,23 @@ def test_connection_error_returns_502(mock_request, client):
 
 
 @patch("gateway.gateway.requests.request")
+def test_feed_routes_to_feed_service(mock_request, client):
+    """Запрос на /feed/home должен уйти в сервис ленты."""
+    mock_request.return_value = Mock(content=b"feed", status_code=200, headers={})
+    client.get("/feed/home")
+    mock_request.assert_called_once()
+    _, kwargs = mock_request.call_args
+    assert kwargs["url"] == "http://feed-service:5000/feed/home"
+
+
+def test_internal_route_is_hidden(client):
+    """Внутренний маршрут авторизации снаружи не проксируется."""
+    response = client.get("/internal/me")
+    assert response.status_code == 404
+    assert b"404 Not Found" in response.data
+
+
+@patch("gateway.gateway.requests.request")
 def test_body_is_forwarded(mock_request, client):
     """Тело запроса должно передаваться бэкенду без изменений."""
     mock_request.return_value = Mock(content=b"ok", status_code=200, headers={})

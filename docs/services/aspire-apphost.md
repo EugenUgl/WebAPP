@@ -2,15 +2,16 @@
 
 ## Описание
 
-`WebApp.AppHost` — оркестратор развёртывания всей системы. Он описывает в одном C#-файле (`Program.cs`) все ресурсы: три Python-сервиса (`flask-auth-service`, `frontend-service`, `gateway`), сервер баз данных **PostgreSQL** (`postgres` с базой `usersdb`) и брокер **NATS JetStream**.
+`WebApp.AppHost` — оркестратор развёртывания всей системы. Он описывает в одном C#-файле (`Program.cs`) все ресурсы: Python-сервисы (`flask-auth-service`, `feed-service`, `frontend-service`, `gateway`), сервер баз данных **PostgreSQL** (`postgres` с базой `usersdb`), **Elasticsearch** для ленты и брокер **NATS JetStream**.
 
 Все сервисы и инфраструктурные узлы запускаются в Docker-контейнерах, а `usersdb` отображается на панели мониторинга как самостоятельный ресурс базы данных на сервере `postgres`. Образы Python-сервисов Aspire собирает из их `Dockerfile`, а PostgreSQL и NATS поднимаются готовыми официальными образами. Наряду с `docker-compose.yml` это способ локальной разработки: Aspire собирает образы, поднимает контейнеры в правильном порядке, передаёт строки подключения и внутренние адреса между сервисами и даёт единую панель мониторинга.
 
 ## Ответственности
 
 *   Описание топологии системы в `WebApp.AppHost/Program.cs`.
-*   Сборка и запуск трёх Python-сервисов контейнерами (`AddDockerfile`).
+*   Сборка и запуск Python-сервисов контейнерами (`AddDockerfile`).
 *   Подъём контейнера PostgreSQL с постоянным томом данных (`AddPostgres` + `WithDataVolume`) и регистрация базы данных `usersdb` (`AddDatabase`).
+*   Подъём контейнера Elasticsearch 9.2.1 с постоянным томом (`AddContainer` + `WithVolume`). Пакета `Aspire.Hosting.Elasticsearch` версии 17.0.0 на NuGet нет, поэтому используется обычный контейнер официального образа.
 *   Подъём контейнера NATS с включённым JetStream и постоянным томом данных.
 *   Передача сервисам адресов и строк подключения через переменные окружения (`WithReference`, `GetEndpoint`). `GetEndpoint` для шлюза даёт внутренний адрес сети контейнеров.
 *   Ожидание готовности ресурсов (`WaitFor`) перед запуском зависимых сервисов.
@@ -21,7 +22,7 @@
 | Компонент | Версия |
 | :--- | :--- |
 | .NET SDK | **10.0** или новее (проект на `net10.0`) |
-| Docker Desktop | запущен (контейнеры сервисов, PostgreSQL и NATS) |
+| Docker Desktop | запущен (контейнеры сервисов, PostgreSQL, Elasticsearch и NATS) |
 
 Python на хосте не требуется.
 
@@ -53,13 +54,15 @@ dotnet run --project WebApp.AppHost
 | `gateway` | контейнер | **8080** | **80** | Внешняя точка входа |
 | `flask-auth-service` | контейнер | 5101 | 5000 | Аутентификация, работа с БД `usersdb` |
 | `frontend-service` | контейнер | 5102 | 5000 | Главная страница + подписчик JetStream |
+| `feed-service` | контейнер | 5103 | 5000 | Ленты ElasticFeeds |
 | `postgres` | контейнер | случайный | 5432 | Сервер СУБД PostgreSQL (постоянный том) |
+| `elasticsearch` | контейнер | случайный | 9200 | Хранилище постов и подписок (постоянный том) |
 | `usersdb` | база данных | — | — | Логическая БД пользователей на сервере `postgres` |
 | `nats` | контейнер | случайный | 4222 | Брокер с JetStream (постоянный том) |
 
 `targetPort` совпадает с `EXPOSE` в Dockerfile и с портом по умолчанию в коде сервиса. Переменная `PORT` в контейнер не передаётся.
 
-Данные `postgres` и `nats` сохраняются между перезапусками в именованных томах Docker (`WithDataVolume()`).
+Данные `postgres`, `nats` и `elasticsearch` сохраняются между перезапусками в именованных томах Docker.
 
 > ⚠️ Порты хоста 5001/5002 намеренно не используются — в этой системе их часто занимают другие контейнеры. Внутри контейнера сервисы слушают 5000 и 80.
 
@@ -75,10 +78,13 @@ flowchart TB
             GW["gateway<br/>:8080 → :80"]
             AU["flask-auth-service<br/>:5101 → :5000"]
             FE["frontend-service<br/>:5102 → :5000"]
+            FD["feed-service<br/>:5103 → :5000"]
             PG["postgres<br/>:5432"]
             UDB[("usersdb")]
+            ES["elasticsearch<br/>:9200"]
             NATS_C["nats<br/>JetStream :4222"]
             VolPg[("том данных postgres")]
+            VolEs[("том данных elasticsearch")]
             VolNats[("том данных nats")]
         end
     end
@@ -88,9 +94,12 @@ flowchart TB
     Browse([Браузер]) -->|":8080"| GW
     GW -->|"сеть контейнеров"| AU
     GW -->|"сеть контейнеров"| FE
+    GW -->|"сеть контейнеров"| FD
     AU -->|"ConnectionStrings__usersdb"| UDB
+    FD -->|"ES_HOST, ES_PASS"| ES
     PG --- UDB
     PG --- VolPg
+    ES --- VolEs
     AU -->|"ConnectionStrings__nats"| NATS_C
     FE -->|"ConnectionStrings__nats"| NATS_C
     NATS_C --- VolNats
@@ -124,6 +133,9 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | `gateway` | `AUTH_SERVICE_URL` | `GetEndpoint("http")` у `flask-auth-service` |
 | `gateway` | `FRONTEND_SERVICE_URL` | `GetEndpoint("http")` у `frontend-service` |
+| `gateway` | `FEED_SERVICE_URL` | `GetEndpoint("http")` у `feed-service` |
+| `feed-service` | `AUTH_SERVICE_URL` | `GetEndpoint("http")` у `flask-auth-service` |
+| `feed-service` | `ES_HOST`, `ES_USER`, `ES_PASS` | конечная точка и пароль контейнера `elasticsearch` |
 | `flask-auth-service` | `ConnectionStrings__usersdb` | `WithReference(usersDb)` |
 | `flask-auth-service` | `ConnectionStrings__nats` | `WithReference(nats)` |
 | `frontend-service` | `ConnectionStrings__nats` | `WithReference(nats)` |

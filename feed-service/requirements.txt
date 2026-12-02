@@ -1,0 +1,4 @@
+Flask==3.0.3
+requests==2.31.0
+elasticsearch>=9.2,<10
+elasticfeeds @ https://github.com/qlands/elasticfeeds/archive/refs/tags/stable-9.2.1.tar.gz

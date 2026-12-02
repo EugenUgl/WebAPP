@@ -9,13 +9,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Зависимости приложения + тестовые зависимости (слой кешируется отдельно)
-COPY requirements.txt /app/gateway/requirements.txt
-COPY requirements-test.txt /app/requirements-test.txt
+COPY gateway/requirements.txt /app/gateway/requirements.txt
+COPY gateway/requirements-test.txt /app/requirements-test.txt
 RUN pip install --no-cache-dir --trusted-host pypi.org --trusted-host pypi.pythonhosted.org --trusted-host files.pythonhosted.org \
     -r /app/gateway/requirements.txt -r /app/requirements-test.txt
 
 # Код шлюза — в пакет /app/gateway, чтобы работал импорт `gateway.gateway`
-COPY gateway.py __init__.py /app/gateway/
+COPY gateway/gateway.py gateway/__init__.py /app/gateway/
 
 # Тесты кладём в тот же контекст сборки (см. build.context в docker-compose.test.yml)
 COPY tests /app/tests

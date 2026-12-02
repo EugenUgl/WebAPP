@@ -1,7 +1,7 @@
 ﻿using Aspire.Hosting;
 
-// Точка входа .NET Aspire AppHost: описывает систему из трёх Python-сервисов
-// в контейнерах, СУБД PostgreSQL и брокера NATS JetStream.
+// Точка входа .NET Aspire AppHost: описывает систему из Python-сервисов
+// в контейнерах, СУБД PostgreSQL, Elasticsearch и брокера NATS JetStream.
 //
 // Запуск:  dotnet run --project WebApp.AppHost
 // Панель:  https://localhost:17101 (профиль https) или http://localhost:15101 (профиль http)
@@ -23,6 +23,24 @@ var postgres = builder.AddPostgres("postgres")
     .WithDataVolume();
 var usersDb = postgres.AddDatabase("usersdb");
 
+// --- Хранилище ленты --------------------------------------------------------
+// Пакета Aspire.Hosting.Elasticsearch 17.0.0 на NuGet нет (ближайшая ветка — 13.x),
+// поэтому Elasticsearch 9.2.1 поднимается обычным контейнером. Пароль тот же,
+// что и в Docker Compose, чтобы оба способа запуска смотрели в один контракт.
+var elasticsearchPassword = builder.AddParameter("elasticsearch-password", "elasticdev");
+var elasticsearch = builder.AddContainer(
+        "elasticsearch",
+        "docker.elastic.co/elasticsearch/elasticsearch",
+        "9.2.1")
+    .WithHttpEndpoint(targetPort: 9200, name: "http")
+    .WithEnvironment("discovery.type", "single-node")
+    .WithEnvironment("xpack.security.enabled", "true")
+    .WithEnvironment("xpack.security.http.ssl.enabled", "false")
+    .WithEnvironment("ELASTIC_PASSWORD", elasticsearchPassword)
+    .WithEnvironment("ES_JAVA_OPTS", "-Xms512m -Xmx512m")
+    .WithEnvironment("ingest.geoip.downloader.enabled", "false")
+    .WithVolume("webapp-elasticsearch-data", "/usr/share/elasticsearch/data");
+
 // --- Auth Backend -----------------------------------------------------------
 // Flask-приложение. WithReference передаёт строки подключения в
 // ConnectionStrings__usersdb и ConnectionStrings__nats.
@@ -40,6 +58,16 @@ var frontendService = builder.AddDockerfile("frontend-service", "../frontend-ser
     .WithReference(nats)
     .WaitFor(nats);
 
+// --- Сервис ленты -----------------------------------------------------------
+var feedService = builder.AddDockerfile("feed-service", "../feed-service")
+    .WithHttpEndpoint(port: 5103, targetPort: 5000)
+    .WithEnvironment("AUTH_SERVICE_URL", authBackend.GetEndpoint("http"))
+    .WithEnvironment("ES_HOST", elasticsearch.GetEndpoint("http"))
+    .WithEnvironment("ES_USER", "elastic")
+    .WithEnvironment("ES_PASS", elasticsearchPassword)
+    .WaitFor(elasticsearch)
+    .WaitFor(authBackend);
+
 // --- API Gateway ------------------------------------------------------------
 // Единственная внешняя точка входа. GetEndpoint("http") для контейнера-потребителя
 // разрешается во внутренний адрес сети контейнеров.
@@ -47,7 +75,9 @@ builder.AddDockerfile("gateway", "../gateway")
     .WithHttpEndpoint(port: 8080, targetPort: 80)
     .WithEnvironment("AUTH_SERVICE_URL", authBackend.GetEndpoint("http"))
     .WithEnvironment("FRONTEND_SERVICE_URL", frontendService.GetEndpoint("http"))
+    .WithEnvironment("FEED_SERVICE_URL", feedService.GetEndpoint("http"))
     .WaitFor(authBackend)
-    .WaitFor(frontendService);
+    .WaitFor(frontendService)
+    .WaitFor(feedService);
 
 builder.Build().Run();
