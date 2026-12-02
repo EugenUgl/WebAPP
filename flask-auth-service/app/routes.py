@@ -1,6 +1,9 @@
 # app/routes.py
-from flask import Blueprint, render_template_string, request, redirect, url_for, flash
+from functools import wraps
+
+from flask import Blueprint, render_template_string, request, redirect, url_for, flash, abort
 from flask_login import login_user, login_required, logout_user, current_user
+from sqlalchemy import text
 from werkzeug.security import generate_password_hash, check_password_hash
 from .models import User
 from . import db
@@ -56,10 +59,86 @@ HTML_DASHBOARD = """
     <h2>Личный кабинет микросервиса</h2>
     <p>Привет, <strong>{{ current_user.username }}</strong>!</p>
     <p>Вы успешно авторизованы в Docker-контейнере.</p>
+    {% if current_user.is_admin %}
+    <p><a href="{{ url_for('auth.users') }}">Пользователи</a></p>
+    {% endif %}
     <a href="{{ url_for('auth.logout') }}">Выйти из аккаунта</a>
 </body>
 </html>
 """
+
+HTML_USERS = """
+<!DOCTYPE html>
+<html>
+<head><title>Пользователи</title></head>
+<body style="font-family: Arial, sans-serif; margin: 40px;">
+    <h2>Пользователи</h2>
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}{% for msg in messages %}<p style="color: green;">{{ msg }}</p>{% endfor %}{% endif %}
+    {% endwith %}
+    <table border="1" cellpadding="6" style="border-collapse: collapse;">
+        <tr>
+            <th>id</th>
+            <th>Логин</th>
+            <th>Роль</th>
+            {% if current_user.is_owner %}<th>Действия</th>{% endif %}
+        </tr>
+        {% for user in users %}
+        <tr>
+            <td>{{ user.id }}</td>
+            <td>{{ user.username }}</td>
+            <td>
+                {% if user.is_owner %}Владелец
+                {% elif user.is_admin %}Администратор
+                {% else %}Пользователь{% endif %}
+            </td>
+            {% if current_user.is_owner %}
+            <td>
+                {% if not user.is_owner %}
+                <form method="POST" action="{{ url_for('auth.set_admin', user_id=user.id) }}" style="margin: 0;">
+                    {% if user.is_admin %}
+                    <input type="hidden" name="is_admin" value="0">
+                    <button type="submit">Снять права</button>
+                    {% else %}
+                    <input type="hidden" name="is_admin" value="1">
+                    <button type="submit">Назначить администратором</button>
+                    {% endif %}
+                </form>
+                {% endif %}
+            </td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+    </table>
+    <p><a href="{{ url_for('auth.dashboard') }}">Назад в кабинет</a></p>
+</body>
+</html>
+"""
+
+# --- Декораторы прав доступа ---
+
+def admin_required(view):
+    """Пускает только администраторов (включая владельца); гостя отправляет на вход."""
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if not current_user.is_authenticated:
+            return redirect(url_for('auth.login'))
+        if not current_user.is_admin:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapper
+
+
+def owner_required(view):
+    """Пускает только владельца; гостя отправляет на вход."""
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if not current_user.is_authenticated:
+            return redirect(url_for('auth.login'))
+        if not current_user.is_owner:
+            abort(403)
+        return view(*args, **kwargs)
+    return wrapper
 
 # --- Маршруты ---
 
@@ -68,12 +147,24 @@ def register():
     if request.method == 'POST':
         username = request.form.get('username').strip()
         password = request.form.get('password')
-        
+
+        # Блокировка до конца транзакции: два одновременных запроса
+        # не смогут оба стать первым пользователем (владельцем)
+        if db.engine.dialect.name == 'postgresql':
+            db.session.execute(text("SELECT pg_advisory_xact_lock(hashtext('users_owner_lock'))"))
+
         if User.query.filter_by(username=username).first():
+            db.session.rollback()  # снимаем блокировку
             flash('Этот логин уже занят!')
             return redirect(url_for('auth.register'))
-        
-        new_user = User(username=username, password_hash=generate_password_hash(password))
+
+        is_first = db.session.query(User.id).first() is None
+        new_user = User(
+            username=username,
+            password_hash=generate_password_hash(password),
+            is_owner=is_first,
+            is_admin=is_first,
+        )
         db.session.add(new_user)
         db.session.commit()
         
@@ -103,6 +194,27 @@ def login():
 @login_required
 def dashboard():
     return render_template_string(HTML_DASHBOARD)
+
+@auth.route('/users')
+@admin_required
+def users():
+    all_users = User.query.order_by(User.id).all()
+    return render_template_string(HTML_USERS, users=all_users)
+
+@auth.route('/users/<int:user_id>/admin', methods=['POST'])
+@owner_required
+def set_admin(user_id):
+    user = db.session.get(User, user_id)
+    if user is None:
+        abort(404)
+    if user.is_owner:
+        abort(400, description='Роль владельца изменить нельзя.')
+
+    user.is_admin = request.form.get('is_admin') == '1'
+    db.session.commit()
+
+    flash(f'Права пользователя {user.username} обновлены.')
+    return redirect(url_for('auth.users'))
 
 @auth.route('/logout')
 @login_required

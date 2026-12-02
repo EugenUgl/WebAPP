@@ -2,33 +2,35 @@
 
 ## Описание
 
-`WebApp.AppHost` — оркестратор развёртывания всей системы. Он описывает в одном C#-файле (`Program.cs`) все ресурсы: три Python-сервиса (`auth-backend`, `frontend-service`, `gateway`) и брокер **NATS JetStream**, поднимаемый в Docker-контейнере.
+`WebApp.AppHost` — оркестратор развёртывания всей системы. Он описывает в одном C#-файле (`Program.cs`) все ресурсы: три Python-сервиса (`flask-auth-service`, `frontend-service`, `gateway`), сервер баз данных **PostgreSQL** (`postgres` с базой `usersdb`) и брокер **NATS JetStream**.
 
-Это замена `docker-compose.yml` для локальной разработки: Aspire сам создаёт окружение, поднимает ресурсы в правильном порядке, прокидывает адреса между сервисами и даёт единую панель мониторинга.
+Все сервисы и инфраструктурные узлы запускаются в Docker-контейнерах, а `usersdb` отображается на панели мониторинга как самостоятельный ресурс базы данных на сервере `postgres`. Образы Python-сервисов Aspire собирает из их `Dockerfile`, а PostgreSQL и NATS поднимаются готовыми официальными образами. Наряду с `docker-compose.yml` это способ локальной разработки: Aspire собирает образы, поднимает контейнеры в правильном порядке, передаёт строки подключения и внутренние адреса между сервисами и даёт единую панель мониторинга.
 
 ## Ответственности
 
 *   Описание топологии системы в `WebApp.AppHost/Program.cs`.
-*   Запуск Python-сервисов в их виртуальных окружениях `.venv`.
-*   Подъём контейнера NATS с включённым JetStream и постоянным томом.
-*   Передача зависимостям адресов через переменные окружения.
+*   Сборка и запуск трёх Python-сервисов контейнерами (`AddDockerfile`).
+*   Подъём контейнера PostgreSQL с постоянным томом данных (`AddPostgres` + `WithDataVolume`) и регистрация базы данных `usersdb` (`AddDatabase`).
+*   Подъём контейнера NATS с включённым JetStream и постоянным томом данных.
+*   Передача сервисам адресов и строк подключения через переменные окружения (`WithReference`, `GetEndpoint`). `GetEndpoint` для шлюза даёт внутренний адрес сети контейнеров.
 *   Ожидание готовности ресурсов (`WaitFor`) перед запуском зависимых сервисов.
-*   Панель мониторинга: состояние ресурсов, логи в реальном времени, трейсы.
+*   Панель мониторинга: состояние ресурсов, журналы в реальном времени, трассировки.
 
 ## Требования
 
 | Компонент | Версия |
 | :--- | :--- |
 | .NET SDK | **10.0** или новее (проект на `net10.0`) |
-| Docker Desktop | запущен (для контейнера NATS) |
-| Python | 3.11+ (для создания `.venv`) |
+| Docker Desktop | запущен (контейнеры сервисов, PostgreSQL и NATS) |
+
+Python на хосте не требуется.
 
 Пакеты NuGet (все **17.0.0**):
 
 *   `Aspire.Hosting.AppHost`
 *   `Aspire.Hosting.Dotnet`
 *   `Aspire.Hosting.Nats`
-*   `Aspire.Hosting.Python`
+*   `Aspire.Hosting.PostgreSQL`
 
 ## 🚀 Запуск
 
@@ -38,56 +40,28 @@
 dotnet run --project WebApp.AppHost
 ```
 
-Виртуальные окружения `.venv` и зависимости из `requirements.txt` **готовятся автоматически** — вручную ничего создавать не нужно.
+Зависимости Python ставятся при сборке образа из `Dockerfile`, отдельно готовить окружение на хосте не нужно.
 
 Панель мониторинга: **http://localhost:15101** (профиль `http`) или **https://localhost:17101** (профиль `https`).
 
 Приложение: **http://localhost:8080** — точка входа (API Gateway).
 
-> **Если `python` не найден.** Поиск интерпретатора идёт в таком порядке:
->
-> 1. Переменная `PYTHON_EXE` (если задана);
-> 2. Каталоги из `PATH`, **кроме** `%LOCALAPPDATA%\Microsoft\WindowsApps`;
-> 3. Стандартные места установки: `%LOCALAPPDATA%\Python\pythoncore-*\`, `%LOCALAPPDATA%\Programs\Python\Python3xx\`, `C:\Python3xx\`.
->
-> Каждый кандидат реально запускается с `--version` — нерабочие отбрасываются. Если ничего не подошло, AppHost останавливается с понятным сообщением и подсказкой, как задать интерпретатор явно:
->
-> ```powershell
-> $env:PYTHON_EXE = 'C:\Python312\python.exe'
-> dotnet run --project WebApp.AppHost
-> ```
-
-> ⚠️ **Почему `WindowsApps` исключён.** `python.exe` в этом каталоге — псевдоним Microsoft Store. Он может успешно отвечать на `--version`, однако DCP (оркестратор Aspire) не в состоянии создать для него процесс (`could not assign process to cleanup job: Access is denied`), и шаг создания venv падает.
-
-## ⚙️ Автоматическая подготовка окружения Python
-
-Для каждого из трёх сервисов AppHost регистрирует три ресурса, которые видны в панели:
-
-| Шаг | Ресурс в панели | Команда |
-| :--- | :--- | :--- |
-| 1. Создание venv | `<сервис>-venv` | `python -m venv <сервис>/.venv` |
-| 2. Установка зависимостей | `<сервис>-deps` | `.venv\Scripts\python.exe -m pip install -r requirements.txt` |
-| 3. Запуск приложения | `<сервис>` | `.venv\Scripts\python.exe run.py` (или `app.py` / `gateway.py`) |
-
-Связь шагов обеспечивает `WaitForCompletion`: следующий шаг стартует только после успешного завершения предыдущего (код выхода `0`). Поэтому приложение никогда не запускается с пустым или неполным `.venv`.
-
-**Особенности поведения:**
-
-*   Логи каждого шага доступны в панели Aspire — при ошибке установки видно точное сообщение pip.
-*   `pip install` выполняется идемпотентно: если всё уже установлено, шаг завершается за доли секунды.
-*   Если `.venv` повреждён, шаг `venv` пересоздаст его при следующем запуске.
-*   Шаги исключены из манифеста (`ExcludeFromManifest`) — они существуют только для локальной разработки и не попадают в артефакты развёртывания.
-
 ## 📋 Ресурсы и порты
 
-| Ресурс | Тип | Порт хоста | Назначение |
-| :--- | :--- | :--- | :--- |
-| `gateway` | Python-процесс | **8080** | Внешняя точка входа |
-| `auth-backend` | Python-процесс | 5101 | Аутентификация, SQLite |
-| `frontend-service` | Python-процесс | 5102 | Лендинг + подписчик JetStream |
-| `nats` | Docker-контейнер | случайный | Брокер с JetStream |
+| Ресурс | Тип | Порт хоста | Порт контейнера (`targetPort`) | Назначение |
+| :--- | :--- | :--- | :--- | :--- |
+| `gateway` | контейнер | **8080** | **80** | Внешняя точка входа |
+| `flask-auth-service` | контейнер | 5101 | 5000 | Аутентификация, работа с БД `usersdb` |
+| `frontend-service` | контейнер | 5102 | 5000 | Главная страница + подписчик JetStream |
+| `postgres` | контейнер | случайный | 5432 | Сервер СУБД PostgreSQL (постоянный том) |
+| `usersdb` | база данных | — | — | Логическая БД пользователей на сервере `postgres` |
+| `nats` | контейнер | случайный | 4222 | Брокер с JetStream (постоянный том) |
 
-> ⚠️ Порты 5001/5002 намеренно не используются — в этой системе их часто занимают другие контейнеры.
+`targetPort` совпадает с `EXPOSE` в Dockerfile и с портом по умолчанию в коде сервиса. Переменная `PORT` в контейнер не передаётся.
+
+Данные `postgres` и `nats` сохраняются между перезапусками в именованных томах Docker (`WithDataVolume()`).
+
+> ⚠️ Порты хоста 5001/5002 намеренно не используются — в этой системе их часто занимают другие контейнеры. Внутри контейнера сервисы слушают 5000 и 80.
 
 ## UML: Диаграмма развертывания
 
@@ -97,27 +71,29 @@ flowchart TB
         Dev[/"dotnet run --project WebApp.AppHost"/]
         Dash["Панель Aspire<br/>:15101"]
 
-        subgraph Proc["Процессы Python (.venv)"]
-            GW["gateway<br/>:8080"]
-            AU["auth-backend<br/>:5101"]
-            FE["frontend-service<br/>:5102"]
-        end
-
         subgraph Docker["Docker"]
-            NATS_C["nats:2.15<br/>JetStream"]
-            Vol[("volume nats-data")]
+            GW["gateway<br/>:8080 → :80"]
+            AU["flask-auth-service<br/>:5101 → :5000"]
+            FE["frontend-service<br/>:5102 → :5000"]
+            PG["postgres<br/>:5432"]
+            UDB[("usersdb")]
+            NATS_C["nats<br/>JetStream :4222"]
+            VolPg[("том данных postgres")]
+            VolNats[("том данных nats")]
         end
     end
 
     Dev --> Dash
-    Dev --> Proc
     Dev --> Docker
     Browse([Браузер]) -->|":8080"| GW
-    GW -->|AUTH_SERVICE_URL| AU
-    GW -->|FRONTEND_SERVICE_URL| FE
-    AU -->|ConnectionStrings__nats| NATS_C
-    FE -->|ConnectionStrings__nats| NATS_C
-    NATS_C --- Vol
+    GW -->|"сеть контейнеров"| AU
+    GW -->|"сеть контейнеров"| FE
+    AU -->|"ConnectionStrings__usersdb"| UDB
+    PG --- UDB
+    PG --- VolPg
+    AU -->|"ConnectionStrings__nats"| NATS_C
+    FE -->|"ConnectionStrings__nats"| NATS_C
+    NATS_C --- VolNats
 ```
 
 ## UML: Диаграмма последовательности (запуск)
@@ -127,22 +103,16 @@ sequenceDiagram
     participant Dev as Разработчик
     participant AH as AppHost
     participant DC as Docker
-    participant PY as Python
 
     Dev->>AH: dotnet run --project WebApp.AppHost
-    AH->>AH: Поиск python (PYTHON_EXE → PATH)
-    AH->>DC: Запуск контейнера nats (WithJetStream)
-    DC-->>AH: nats Running
-
-    loop Для каждого сервиса
-        AH->>PY: <svc>-venv: python -m venv .venv
-        PY-->>AH: код 0
-        AH->>PY: <svc>-deps: pip install -r requirements.txt
-        PY-->>AH: код 0
-        AH->>PY: <svc>: запуск приложения (WaitForCompletion)
-        PY-->>AH: Running
-    end
-
+    AH->>DC: Запуск контейнеров postgres (usersdb) и nats (WithJetStream)
+    DC-->>AH: postgres и nats готовы
+    AH->>DC: Сборка и запуск flask-auth-service (WaitFor usersdb, nats)
+    AH->>DC: Сборка и запуск frontend-service (WaitFor nats)
+    DC-->>AH: сервисы запущены
+    AH->>DC: Сборка и запуск gateway (хост 8080 → 80)
+    Note over AH,DC: AUTH_SERVICE_URL и FRONTEND_SERVICE_URL — внутренние адреса сети контейнеров
+    DC-->>AH: gateway запущен (WaitFor обоих сервисов)
     AH-->>Dev: Панель http://localhost:15101
 ```
 
@@ -152,32 +122,50 @@ sequenceDiagram
 
 | Сервис | Переменная | Источник |
 | :--- | :--- | :--- |
-| `gateway` | `AUTH_SERVICE_URL` | `authBackend.GetEndpoint("http")` |
-| `gateway` | `FRONTEND_SERVICE_URL` | `frontendService.GetEndpoint("http")` |
-| `auth-backend` | `ConnectionStrings__nats` | `WithReference(nats)` |
+| `gateway` | `AUTH_SERVICE_URL` | `GetEndpoint("http")` у `flask-auth-service` |
+| `gateway` | `FRONTEND_SERVICE_URL` | `GetEndpoint("http")` у `frontend-service` |
+| `flask-auth-service` | `ConnectionStrings__usersdb` | `WithReference(usersDb)` |
+| `flask-auth-service` | `ConnectionStrings__nats` | `WithReference(nats)` |
 | `frontend-service` | `ConnectionStrings__nats` | `WithReference(nats)` |
-| все | `PORT` | `WithHttpEndpoint(port: ..., env: "PORT")` |
 
-Python-сервисы читают эти переменные в рантайме (`os.environ`), поэтому один и тот же код работает и в Docker Compose, и в Aspire.
+`GetEndpoint("http")` для шлюза даёт **внутренний адрес сети контейнеров** (`http://flask-auth-service:5000`, `http://frontend-service:5000`), а не `localhost` и не порт хоста. Снаружи приложение открывается как **http://localhost:8080**.
+
+Переменная `PORT` в контейнер **не передаётся**. Процесс слушает порт по умолчанию из кода — тот же, что `EXPOSE` и `targetPort`.
+
+Python-сервисы читают адреса при запуске (`os.environ`), поэтому один и тот же код работает и в Docker Compose, и в Aspire.
 
 ## ⚠️ Важные технические решения
 
-### 1. `AddExecutable` вместо `AddPythonApp`
+### 1. `AddDockerfile`: сервисы — контейнеры
 
-Используется `AddExecutable` с **абсолютным путём** к интерпретатору сервиса:
+Три Python-сервиса регистрируются через `AddDockerfile`. Контекст сборки — каталог сервиса:
 
 ```csharp
-builder.AddExecutable("gateway",
-    VenvPython("gateway"),                        // ...\gateway\.venv\Scripts\python.exe
-    Path.Combine(repoRoot, "gateway"),             // рабочая директория
-    "gateway.py")
+builder.AddDockerfile("flask-auth-service", "../flask-auth-service")
+    .WithHttpEndpoint(port: 5101, targetPort: 5000)
+    .WithReference(usersDb)
+    .WithReference(nats)
+    .WaitFor(usersDb)
+    .WaitFor(nats);
 ```
 
-**Почему не `AddPythonApp`:** на Windows `AddPythonApp` ищет `python` в `PATH`, где его перехватывает 0-байтовая заглушка Microsoft Store (`...\WindowsApps\python.exe`). Процесс завершается с кодом 9009, и ресурс уходит в `FailedToStart`. Абсолютный путь к `.venv\Scripts\python.exe` решает проблему.
+Так же устроены `frontend-service` (хост `5102`, `targetPort: 5000`) и `gateway` (хост `8080`, `targetPort: 80`).
 
-### 2. Python читает `ConnectionStrings__nats`
+`targetPort` совпадает с портом по умолчанию в коде и с `EXPOSE` в Dockerfile. Переменную `PORT` не передают: иначе процесс внутри контейнера может начать слушать порт хоста.
 
-Aspire инжектит NATS-строку подключения (с логином и паролем) в переменную `ConnectionStrings__nats`. В `app/events.py` и `frontend-service/app.py` реализован приоритет источников:
+`GetEndpoint("http")` Aspire разрешает во внутренний адрес (`http://flask-auth-service:5000`), и шлюз ходит по нему. Снаружи остаётся `http://localhost:8080`.
+
+### 2. Чтение `ConnectionStrings__usersdb` (PostgreSQL)
+
+Вызов `WithReference(usersDb)` передаёт в `flask-auth-service` строку подключения формата ADO.NET (`Host=...;Port=...;Username=...;Password=...;Database=...`) в переменной `ConnectionStrings__usersdb`. В `flask-auth-service/app/__init__.py` соблюдается следующий порядок источников для `SQLALCHEMY_DATABASE_URI`:
+
+1.  `DATABASE_URL` — готовый URI `postgresql+psycopg://...` (используется в Docker Compose);
+2.  `ConnectionStrings__usersdb` — разбирается по парам `ключ=значение` (пароль экранируется через `urllib.parse.quote_plus`) и преобразуется в URI `postgresql+psycopg://{user}:{password}@{host}:{port}/{database}`;
+3.  значение по умолчанию для окружения Docker Compose.
+
+### 3. Чтение `ConnectionStrings__nats` (NATS JetStream)
+
+Aspire передаёт строку подключения к NATS (с логином и паролем) в переменную `ConnectionStrings__nats`. В `app/events.py` и `frontend-service/app.py` реализован приоритет источников:
 
 ```python
 NATS_URL = (
@@ -187,14 +175,14 @@ NATS_URL = (
 )
 ```
 
-### 3. Таймауты обязательны
+### 4. Таймауты и ожидание готовности
 
 `AddNats` создаёт брокер **с аутентификацией**. Без учётных данных клиент получает `Authorization Violation`, а при недоступном хосте — уходит в бесконечный цикл переподключений. Поэтому в коде заданы:
 
 *   `allow_reconnect=False`, `connect_timeout=2.0` при подключении;
 *   `timeout=2.0` при публикации.
 
-Без этих таймаутов `POST /register` зависал навсегда.
+Без этих таймаутов `POST /register` зависал навсегда. Для PostgreSQL используется `WaitFor(usersDb)` на уровне оркестратора, `pool_pre_ping: True` в настройках пула соединений SQLAlchemy и короткий цикл повторных попыток при `db.create_all()` на случай инициализации СУБД при старте контейнера.
 
 ## 🛠 Технологический стек и стиль кода
 
@@ -210,6 +198,6 @@ NATS_URL = (
 | Сценарий | Команда |
 | :--- | :--- |
 | Aspire (разработка) | `dotnet run --project WebApp.AppHost` |
-| Docker Compose (полный контейнерный режим) | `docker compose up --build -d` |
+| Docker Compose | `docker compose up --build -d` |
 
 Код сервисов общий: адреса берутся из переменных окружения, значения по умолчанию рассчитаны на Docker Compose.

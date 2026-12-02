@@ -1,15 +1,20 @@
 # 🔐 Auth Backend Service
 
 ## Описание
-Микросервис, отвечающий за управление пользователями, безопасность и аутентификацию. Изолирован от внешнего мира (доступен только через Gateway и внутри Docker-сети).
+Микросервис, отвечающий за управление пользователями, безопасность и аутентификацию. Изолирован от внешнего мира (доступен только через шлюз и внутри сети контейнеров). Хранит учётные записи в выделенной базе данных PostgreSQL (`usersdb`).
 
 ## Ответственности
-*   Регистрация новых пользователей (хеширование паролей через `werkzeug.security`).
+*   Регистрация новых пользователей (хеширование паролей через `werkzeug.security`, поле `password_hash` длиной до 255 символов для хешей `scrypt`).
 *   Аутентификация (проверка паролей, создание сессий).
-*   Хранение данных в SQLite (через Flask-SQLAlchemy).
+*   Хранение данных в PostgreSQL (база `usersdb`, через `Flask-SQLAlchemy` и драйвер `psycopg`).
+*   Формирование URI базы данных из переменных окружения (`DATABASE_URL` в Docker Compose или разбор строки `ConnectionStrings__usersdb` формата ADO.NET в .NET Aspire), проверка соединения (`pool_pre_ping`) и повторные попытки инициализации схемы при старте контейнера.
 *   Публикация события `user.registered` в брокер NATS JetStream после успешной регистрации.
+*   Управление ролями: флаги `is_owner` (владелец) и `is_admin` (администратор) у `User`. Декоратор `admin_required` защищает `GET /users`, декоратор `owner_required` защищает `POST /users/<id>/admin`. Гостя перенаправляют на `/login`, при недостатке прав возвращается `403`.
+*   Назначение владельца первому зарегистрированному пользователю: в `register()` перед проверкой «таблица пуста» берётся транзакционная блокировка `pg_advisory_xact_lock(hashtext('users_owner_lock'))`, поэтому два одновременных запроса не создадут двух владельцев. Блокировка снимается при `commit()`.
+*   Автоматическая миграция схемы в `_init_db`: после `db.create_all()` выполняется идемпотентная команда `ALTER TABLE "user" ADD COLUMN IF NOT EXISTS ...` для колонок `is_owner` и `is_admin`. Если пользователи уже есть, а владельца нет, владельцем (и администратором) назначается пользователь с наименьшим `id`.
+*   Защита владельца: его роль нельзя изменить через интерфейс (`400`), поле `password_hash` в списке пользователей не выводится.
 
-## UML: Диаграмма классов (Class Diagram)
+## UML: Диаграмма классов
 
 ```mermaid
 classDiagram
@@ -17,6 +22,8 @@ classDiagram
         +int id
         +string username
         +string password_hash
+        +bool is_owner
+        +bool is_admin
     }
     
     class AuthRoutes {
@@ -24,6 +31,8 @@ classDiagram
         +login()
         +dashboard()
         +logout()
+        +users()
+        +set_admin(user_id)
     }
     
     class EventsPublisher {
@@ -38,34 +47,62 @@ classDiagram
 
 ```mermaid
 sequenceDiagram
+    actor User as Клиент
     participant GW as API Gateway
     participant Auth as Auth Service
-    participant DB as SQLite Database
+    participant DB as PostgreSQL (usersdb)
     participant NATS as NATS JetStream
     
+    User->>GW: POST /register (username, password)
     GW->>Auth: POST /register (username, password)
-    Auth->>DB: Проверка: существует ли username?
-    DB-->>Auth: Нет, не существует
+    Auth->>DB: Проверка уникальности username
+    DB-->>Auth: Пользователь не найден
     
-    Auth->>Auth: Хеширование пароля
+    Auth->>Auth: Хеширование пароля (scrypt)
     Auth->>DB: Сохранение нового User
     DB-->>Auth: Успешно сохранено
     
     Auth->>NATS: publish("user.registered", {"username": "..."})
-    NATS-->>Auth: ACK (Сообщение сохранено)
+    NATS-->>Auth: ACK (сообщение сохранено)
     
-    Auth-->>GW: 302 Redirect на /login
-    GW-->>User: 302 Redirect на /login
+    Auth-->>GW: 302 перенаправление на /login
+    GW-->>User: 302 перенаправление на /login
 ```
 
-## 🛠 Технологический стек и стиль кода (Coding Style)
+Для первого пользователя перед сохранением дополнительно выполняется `pg_advisory_xact_lock`, а новому `User` выставляются `is_owner = true` и `is_admin = true`.
+
+## UML: Диаграмма последовательности (Назначение администратора)
+
+```mermaid
+sequenceDiagram
+    actor Owner as Владелец
+    participant GW as API Gateway
+    participant Auth as Auth Service
+    participant DB as PostgreSQL (usersdb)
+    
+    Owner->>GW: POST /users/id/admin (is_admin=1)
+    GW->>Auth: POST /users/id/admin (is_admin=1)
+    Auth->>Auth: owner_required: проверка current_user.is_owner
+    Auth->>DB: Поиск User по id
+    DB-->>Auth: User найден (иначе 404)
+    Auth->>Auth: Цель не владелец (иначе 400)
+    Auth->>DB: Обновление is_admin и commit
+    DB-->>Auth: Успешно сохранено
+    Auth-->>GW: 302 перенаправление на /users
+    GW-->>Owner: 302 перенаправление на /users
+```
+
+## 🛠 Технологический стек и стиль кода
 
 *   **Язык:** Python 3.11
 *   **Фреймворк:** Flask 3.0.3
+*   **СУБД и ORM:** PostgreSQL (база `usersdb`), `Flask-SQLAlchemy` 3.1.1, драйвер `psycopg[binary]` 3.2.3
+*   **Аутентификация:** `Flask-Login` 0.6.3
+*   **Брокер сообщений:** `nats-py` 2.9.0 (публикация в NATS JetStream)
 *   **Стиль кода:** 
-    *   Строгое соблюдение **PEP 8**.
-    *   Форматирование через `black`, линтинг через `ruff`.
+    *   Строгое соблюдение **PEP 8** и актуального API SQLAlchemy 2.0 (`db.session.get(User, int(user_id))`).
+    *   Форматирование через `black`, статический анализ через `ruff`.
     *   Функции и переменные: `snake_case`.
     *   Классы: `PascalCase`.
-    *   Константы: `UPPER_SNAKE_CASE` (например, `NATS_URL`).
-*   **Безопасность:** Хеширование паролей обязательно через `werkzeug.security`.
+    *   Константы: `UPPER_SNAKE_CASE` (например, `NATS_URL`, `DATABASE_URL`).
+*   **Безопасность:** Хеширование паролей обязательно через `werkzeug.security` (`VARCHAR(255)` для хешей `scrypt`).

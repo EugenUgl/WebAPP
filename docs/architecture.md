@@ -18,7 +18,7 @@ WebAPP/
 │       ├── test_gateway.py
 │       └── requirements-test.txt
 ├── WebApp.AppHost/          # .NET Aspire AppHost (оркестратор для разработки)
-│   ├── Program.cs           # Топология: 3 Python-сервиса + NATS
+│   ├── Program.cs           # Топология: 3 Python-сервиса + PostgreSQL + NATS
 │   ├── WebApp.AppHost.csproj
 │   ├── GlobalUsings.cs
 │   └── Properties/launchSettings.json
@@ -37,18 +37,17 @@ WebAPP/
 │   └── app.py
 └── flask-auth-service/      # Микросервис авторизации
     ├── app/
-    │   ├── __init__.py      # Инициализация Flask и БД
+    │   ├── __init__.py      # Инициализация Flask и подключения к PostgreSQL
     │   ├── events.py        # Публикация событий в NATS
     │   ├── models.py        # Модель User
     │   └── routes.py        # HTTP-маршруты
     ├── Dockerfile
     ├── .dockerignore
-    ├── instance/            # Том с SQLite-БД (в git не хранится)
-    ├── requirements.txt
+    ├── requirements.txt     # Flask + SQLAlchemy + psycopg + nats-py
     └── run.py
 ```
 
-> **Примечание:** база данных SQLite (`flask-auth-service/instance/`) в git не хранится — она создаётся автоматически при старте контейнера и сохраняется в примонтированном томе.
+> **Примечание:** данные пользователей хранятся в отдельном контейнере PostgreSQL (база `usersdb`) с постоянным томом Docker (`postgres_data` в Docker Compose и именованный том данных в .NET Aspire), поэтому локальные файлы базы данных в рабочем каталоге не создаются.
 
 ## 🐳 Сборка и запуск
 
@@ -62,7 +61,7 @@ docker compose up --build -d
 
 ### Вариант 2 — .NET Aspire (локальная разработка)
 
-Запускает Python-сервисы прямо на хосте в их `.venv`, а NATS — в контейнере. Виртуальные окружения и зависимости создаются автоматически.
+Python-сервисы тоже запускаются в контейнерах: Aspire собирает их из `Dockerfile` вместе с контейнерами PostgreSQL и NATS. Отдельные процессы в `.venv` на хосте не создаются, Python на хосте не требуется.
 
 ```bash
 dotnet run --project WebApp.AppHost
@@ -78,11 +77,11 @@ dotnet run --project WebApp.AppHost
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 ```
 
-Все версии базовых образов и Python-зависимостей зафиксированы (`FROM python:3.11.9-slim`, `requirements.txt` с точными версиями) — это требование [CONTRIBUTING.md](../CONTRIBUTING.md) о воспроизводимости сборок. NATS имеет `healthcheck`, а `auth-backend` и `frontend-service` стартуют только после того, как брокер станет здоровым (`depends_on: condition: service_healthy`).
+Все версии базовых образов и Python-зависимостей зафиксированы (`FROM python:3.11.9-slim`, `postgres:16.4-alpine`, `nats:2.14-alpine`, `requirements.txt` с точными версиями) — это требование [CONTRIBUTING.md](../CONTRIBUTING.md) о воспроизводимости сборок. Контейнеры PostgreSQL и NATS оснащены проверками готовности (`healthcheck`): `auth-backend` стартует только после перехода обоих инфраструктурных узлов в здоровое состояние (`depends_on: condition: service_healthy`), а `frontend-service` ожидает готовности NATS.
 
 
 
-## 🧩 Компонентная UML-диаграмма (Component Diagram)
+## 🧩 Компонентная UML-диаграмма
 
 Показывает логические блоки системы и направления их взаимодействия.
 
@@ -91,21 +90,21 @@ flowchart TD
     Client([Клиент / Браузер])
     
     subgraph System["Микросервисная система"]
-        GW["API Gateway\n(Port 80)"]
-        FE["Frontend Service\n(Port 5000)"]
-        AU["Auth Backend\n(Port 5000)"]
-        NATS[("NATS JetStream\n(Port 4222)")]
-        DB[("SQLite DB")]
+        GW["API Gateway<br/>(порт 80)"]
+        FE["Frontend Service<br/>(порт 5000)"]
+        AU["Auth Backend<br/>(порт 5000)"]
+        NATS[("NATS JetStream<br/>(порт 4222)")]
+        DB[("PostgreSQL: usersdb<br/>(порт 5432)")]
     end
 
-    Client -->|HTTP :8080| GW
-    GW -->|Маршрут: /| FE
-    GW -->|Маршрут: /login, /register| AU
+    Client -->|"HTTP :8080"| GW
+    GW -->|"Маршрут: /"| FE
+    GW -->|"Маршрут: /login, /register"| AU
     
-    AU -->|Публикация: user.registered| NATS
-    NATS -->|Подписка: user.registered| FE
+    AU -->|"Публикация: user.registered"| NATS
+    NATS -->|"Подписка: user.registered"| FE
     
-    AU -->|SQLAlchemy| DB
+    AU -->|"SQLAlchemy (psycopg)"| DB
     
     classDef client fill:#f9f,stroke:#333,stroke-width:2px;
     classDef service fill:#bbf,stroke:#333,stroke-width:2px;
@@ -118,29 +117,31 @@ flowchart TD
     class DB db;
 ```
 
-## 🐳 Диаграмма развертывания (Deployment UML)
+## 🐳 Диаграмма развертывания
 
-Отражает физическое размещение контейнеров в Docker-сети и проброс портов.
+Отражает физическое размещение контейнеров в сети Docker и проброс портов.
 
 ```mermaid
 flowchart TB
-    subgraph Host["Хост-машина (Windows/Mac/Linux)"]
-        Port8080((Порт 8080))
+    subgraph Host["Хост-машина (Windows/macOS/Linux)"]
+        Port8080(("Порт 8080"))
         
         subgraph Docker["Docker Compose: microservice_network"]
-            GW_C[Контейнер: microservice-gateway]
-            FE_C[Контейнер: microservice-frontend]
-            AU_C[Контейнер: microservice-auth-backend]
-            NATS_C[Контейнер: microservice-nats]
+            GW_C["Контейнер: microservice-gateway"]
+            FE_C["Контейнер: microservice-frontend"]
+            AU_C["Контейнер: microservice-auth-backend"]
+            PG_C["Контейнер: postgres (usersdb)"]
+            NATS_C["Контейнер: microservice-nats"]
             
-            Vol[(Volume: ./instance)]
+            Vol[("Том: postgres_data")]
         end
     end
     
     Port8080 --> GW_C
     GW_C --> FE_C
     GW_C --> AU_C
+    AU_C --> PG_C
     AU_C --> NATS_C
     FE_C --> NATS_C
-    AU_C -.->|Хранит данные| Vol
+    PG_C -.->|"Хранит данные"| Vol
 ```
