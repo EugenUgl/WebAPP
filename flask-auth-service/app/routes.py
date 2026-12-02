@@ -64,9 +64,7 @@ HTML_DASHBOARD = """
         &nbsp;|&nbsp;
         <a href="/feed">Лента</a>
     </p>
-    {% if current_user.is_admin %}
     <p><a href="{{ url_for('auth.users') }}">Пользователи</a></p>
-    {% endif %}
     <a href="{{ url_for('auth.logout') }}">Выйти из аккаунта</a>
 </body>
 </html>
@@ -86,7 +84,8 @@ HTML_USERS = """
             <th>id</th>
             <th>Логин</th>
             <th>Роль</th>
-            {% if current_user.is_owner %}<th>Действия</th>{% endif %}
+            <th>Лента</th>
+            {% if current_user.is_admin %}<th>Действия</th>{% endif %}
         </tr>
         {% for user in users %}
         <tr>
@@ -97,7 +96,17 @@ HTML_USERS = """
                 {% elif user.is_admin %}Администратор
                 {% else %}Пользователь{% endif %}
             </td>
-            {% if current_user.is_owner %}
+            <td>
+                <a href="/feed/users/{{ user.username }}">Лента</a>
+                {% if user.id != current_user.id %}
+                <form method="POST" action="/feed/subscriptions" style="margin: 0;">
+                    <input type="hidden" name="username" value="{{ user.username }}">
+                    <input type="hidden" name="next" value="/users">
+                    <button type="submit">Подписаться</button>
+                </form>
+                {% endif %}
+            </td>
+            {% if current_user.is_admin %}
             <td>
                 {% if not user.is_owner %}
                 <form method="POST" action="{{ url_for('auth.set_admin', user_id=user.id) }}" style="margin: 0;">
@@ -201,13 +210,13 @@ def dashboard():
     return render_template_string(HTML_DASHBOARD)
 
 @auth.route('/users')
-@admin_required
+@login_required
 def users():
     all_users = User.query.order_by(User.id).all()
     return render_template_string(HTML_USERS, users=all_users)
 
 @auth.route('/users/<int:user_id>/admin', methods=['POST'])
-@owner_required
+@admin_required
 def set_admin(user_id):
     user = db.session.get(User, user_id)
     if user is None:

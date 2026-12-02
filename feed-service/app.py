@@ -2,7 +2,7 @@ import logging
 import os
 
 import requests
-from flask import Flask, flash, redirect, render_template_string, request, url_for
+from flask import Flask, abort, flash, redirect, render_template_string, request, url_for
 
 from feeds import (
     LinkExistError,
@@ -67,6 +67,14 @@ POST_FORM = """
 </form>
 """
 
+AUTHOR_SUBSCRIBE_FORM = """
+<form method="POST" action="{{ url_for('subscribe') }}">
+    <input type="hidden" name="username" value="{{ username }}">
+    <input type="hidden" name="next" value="/users">
+    <button type="submit">Подписаться</button>
+</form>
+"""
+
 SUBSCRIBE_FORM = """
 <form method="POST" action="{{ url_for('subscribe') }}">
     <input type="text" name="username" placeholder="Логин" required>
@@ -128,6 +136,12 @@ def require_user():
     return user, None
 
 
+def subscription_redirect():
+    if request.form.get("next") == "/users":
+        return redirect("/users")
+    return redirect(url_for("feed"))
+
+
 manager = create_manager()
 
 
@@ -141,6 +155,30 @@ def home():
         HTML_PAGE,
         title="Домашняя лента",
         body=render_template_string(POST_FORM),
+        posts=home_posts(manager, author_id),
+    )
+
+
+@app.route("/feed/users/<username>")
+def user_feed(username):
+    user, response = require_user()
+    if response is not None:
+        return response
+    author = lookup_user(username)
+    if author is None:
+        abort(404)
+    author_id = str(author["id"])
+    if author_id == str(user["id"]):
+        body = ""
+    else:
+        body = render_template_string(
+            AUTHOR_SUBSCRIBE_FORM,
+            username=author["username"],
+        )
+    return render_template_string(
+        HTML_PAGE,
+        title=f"Лента {author['username']}",
+        body=body,
         posts=home_posts(manager, author_id),
     )
 
@@ -186,21 +224,21 @@ def subscribe():
         if author_id and author_id != follower_id:
             unfollow_author(manager, follower_id, author_id)
             flash("Подписка снята.")
-        return redirect(url_for("feed"))
+        return subscription_redirect()
 
     username = (request.form.get("username") or "").strip()
     target = lookup_user(username)
     if target is None:
         flash("Пользователь не найден.")
-        return redirect(url_for("feed"))
+        return subscription_redirect()
     author_id = str(target["id"])
     if author_id == follower_id:
         flash("На себя подписываться не нужно: свои посты на домашней ленте.")
-        return redirect(url_for("feed"))
+        return subscription_redirect()
     try:
         follow_author(manager, follower_id, author_id)
     except LinkExistError:
         flash("Вы уже подписаны на этого пользователя.")
-        return redirect(url_for("feed"))
+        return subscription_redirect()
     flash(f"Вы подписались на {target['username']}. Новые посты появятся в ленте.")
-    return redirect(url_for("feed"))
+    return subscription_redirect()

@@ -81,6 +81,16 @@ def test_feed_routes_to_feed_service(mock_request, client):
     assert kwargs["url"] == "http://feed-service:5000/feed/home"
 
 
+@patch("gateway.gateway.requests.request")
+def test_feed_user_routes_to_feed_service(mock_request, client):
+    """Запрос на /feed/users/<username> должен уйти в сервис ленты."""
+    mock_request.return_value = Mock(content=b"feed", status_code=200, headers={})
+    client.get("/feed/users/someone")
+    mock_request.assert_called_once()
+    _, kwargs = mock_request.call_args
+    assert kwargs["url"] == "http://feed-service:5000/feed/users/someone"
+
+
 def test_internal_route_is_hidden(client):
     """Внутренний маршрут авторизации снаружи не проксируется."""
     response = client.get("/internal/me")

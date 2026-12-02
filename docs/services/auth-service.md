@@ -9,7 +9,7 @@
 *   Хранение данных в PostgreSQL (база `usersdb`, через `Flask-SQLAlchemy` и драйвер `psycopg`).
 *   Формирование URI базы данных из переменных окружения (`DATABASE_URL` в Docker Compose или разбор строки `ConnectionStrings__usersdb` формата ADO.NET в .NET Aspire), проверка соединения (`pool_pre_ping`) и повторные попытки инициализации схемы при старте контейнера.
 *   Публикация события `user.registered` в брокер NATS JetStream после успешной регистрации.
-*   Управление ролями: флаги `is_owner` (владелец) и `is_admin` (администратор) у `User`. Декоратор `admin_required` защищает `GET /users`, декоратор `owner_required` защищает `POST /users/<id>/admin`. Гостя перенаправляют на `/login`, при недостатке прав возвращается `403`.
+*   Управление ролями: флаги `is_owner` (владелец) и `is_admin` (администратор) у `User`. Просмотр `GET /users` защищён декоратором `login_required`. Декоратор `admin_required` защищает только смену прав `POST /users/<id>/admin`. Гостя перенаправляют на `/login`, вошедшему без прав администратора на смену роли возвращается `403`.
 *   Назначение владельца первому зарегистрированному пользователю: в `register()` перед проверкой «таблица пуста» берётся транзакционная блокировка `pg_advisory_xact_lock(hashtext('users_owner_lock'))`, поэтому два одновременных запроса не создадут двух владельцев. Блокировка снимается при `commit()`.
 *   Автоматическая миграция схемы в `_init_db`: после `db.create_all()` выполняется идемпотентная команда `ALTER TABLE "user" ADD COLUMN IF NOT EXISTS ...` для колонок `is_owner` и `is_admin`. Если пользователи уже есть, а владельца нет, владельцем (и администратором) назначается пользователь с наименьшим `id`.
 *   Защита владельца: его роль нельзя изменить через интерфейс (`400`), поле `password_hash` в списке пользователей не выводится.
@@ -71,25 +71,25 @@ sequenceDiagram
 
 Для первого пользователя перед сохранением дополнительно выполняется `pg_advisory_xact_lock`, а новому `User` выставляются `is_owner = true` и `is_admin = true`.
 
-## UML: Диаграмма последовательности (Назначение администратора)
+## UML: Диаграмма последовательности (Назначение администратора администратором)
 
 ```mermaid
 sequenceDiagram
-    actor Owner as Владелец
+    actor Admin as Администратор
     participant GW as API Gateway
     participant Auth as Auth Service
     participant DB as PostgreSQL (usersdb)
     
-    Owner->>GW: POST /users/id/admin (is_admin=1)
+    Admin->>GW: POST /users/id/admin (is_admin=1)
     GW->>Auth: POST /users/id/admin (is_admin=1)
-    Auth->>Auth: owner_required: проверка current_user.is_owner
+    Auth->>Auth: admin_required: проверка current_user.is_admin
     Auth->>DB: Поиск User по id
     DB-->>Auth: User найден (иначе 404)
     Auth->>Auth: Цель не владелец (иначе 400)
     Auth->>DB: Обновление is_admin и commit
     DB-->>Auth: Успешно сохранено
     Auth-->>GW: 302 перенаправление на /users
-    GW-->>Owner: 302 перенаправление на /users
+    GW-->>Admin: 302 перенаправление на /users
 ```
 
 ## 🛠 Технологический стек и стиль кода

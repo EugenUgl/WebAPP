@@ -46,6 +46,7 @@ Activity(
 | `GET` | `/feed/home` | Домашняя лента и форма поста |
 | `POST` | `/feed/posts` | Публикация, поле `text` |
 | `GET` | `/feed` | Лента подписок и форма подписки |
-| `POST` | `/feed/subscriptions` | Подписка по `username` или отписка (`action=unfollow`, `author_id`) |
+| `GET` | `/feed/users/<username>` | Личные посты указанного пользователя для любого вошедшего |
+| `POST` | `/feed/subscriptions` | Подписка по `username` или отписка (`action=unfollow`, `author_id`). Подписка из таблицы (`next=/users`) возвращает на `/users` |
 
-Гость перенаправляется на `/login`.
+Гость с этих страниц перенаправляется на `/login`. Неизвестный логин на `GET /feed/users/<username>` отвечает `404`. Подписка из таблицы пользователей возвращает на `/users`; без поля `next=/users` подписка по-прежнему возвращает на `/feed`.
