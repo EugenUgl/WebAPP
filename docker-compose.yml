@@ -8,11 +8,13 @@ services:
     environment:
       FEED_SERVICE_URL: http://feed-service:5000
       PROFILE_SERVICE_URL: http://user-profile-service:5000
+      BOOKS_SERVICE_URL: http://books-service:5000
     depends_on:
       - auth-backend
       - frontend-service
       - feed-service
       - user-profile-service
+      - books-service
     networks:
       - microservice_network
     restart: unless-stopped
@@ -43,6 +45,7 @@ services:
       POSTGRES_DB: usersdb
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "usersdb"]
       interval: 5s
@@ -127,6 +130,7 @@ services:
     container_name: microservice-feed
     environment:
       AUTH_SERVICE_URL: http://auth-backend:5000
+      BOOKS_SERVICE_URL: http://books-service:5000
       ES_HOST: elasticsearch
       ES_PORT: "9200"
       ES_USER: elastic
@@ -138,9 +142,32 @@ services:
       - microservice_network
     restart: unless-stopped
 
+  books-service:
+    build:
+      context: ./books-service
+    container_name: microservice-books
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/booksdb
+      FEED_SERVICE_URL: http://feed-service:5000
+      AUTH_SERVICE_URL: http://auth-backend:5000
+      BOOKS_DIR: /data/books
+    volumes:
+      - books_data:/data/books
+    depends_on:
+      postgres:
+        condition: service_healthy
+      feed-service:
+        condition: service_started
+      auth-backend:
+        condition: service_started
+    networks:
+      - microservice_network
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   es_data:
+  books_data:
 
 networks:
   microservice_network:

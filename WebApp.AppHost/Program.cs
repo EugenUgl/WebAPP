@@ -22,6 +22,7 @@ var nats = builder.AddNats("nats")
 var postgres = builder.AddPostgres("postgres")
     .WithDataVolume();
 var usersDb = postgres.AddDatabase("usersdb");
+var booksDb = postgres.AddDatabase("booksdb");
 
 // --- Хранилище ленты --------------------------------------------------------
 // Пакета Aspire.Hosting.Elasticsearch 17.0.0 на NuGet нет (ближайшая ветка — 13.x),
@@ -87,6 +88,22 @@ var profileService = builder.AddDockerfile(
     .WithEnvironment("SECURITY_PASSWORD_SALT", "super-secret-password-salt")
     .WithEnvironment("FEED_SERVICE_URL", feedService.GetEndpoint("http"));
 
+// --- Сервис книг ------------------------------------------------------------
+// PORT не задаётся: процесс слушает 5000, как targetPort.
+// WithReference кладёт строку в ConnectionStrings__booksdb.
+var booksService = builder.AddDockerfile("books-service", "../books-service")
+    .WithHttpEndpoint(port: 5105, targetPort: 5000)
+    .WithReference(booksDb)
+    .WaitFor(booksDb)
+    .WaitFor(authBackend)
+    .WithEnvironment("AUTH_SERVICE_URL", authBackend.GetEndpoint("http"))
+    .WithEnvironment("FEED_SERVICE_URL", feedService.GetEndpoint("http"))
+    .WithEnvironment("BOOKS_DIR", "/data/books")
+    .WithVolume("webapp-books-data", "/data/books");
+
+// Формы на домашней ленте запрашивают список книг у этого сервиса.
+feedService.WithEnvironment("BOOKS_SERVICE_URL", booksService.GetEndpoint("http"));
+
 // --- API Gateway ------------------------------------------------------------
 // Единственная внешняя точка входа. GetEndpoint("http") для контейнера-потребителя
 // разрешается во внутренний адрес сети контейнеров.
@@ -96,9 +113,11 @@ builder.AddDockerfile("gateway", "../gateway")
     .WithEnvironment("FRONTEND_SERVICE_URL", frontendService.GetEndpoint("http"))
     .WithEnvironment("FEED_SERVICE_URL", feedService.GetEndpoint("http"))
     .WithEnvironment("PROFILE_SERVICE_URL", profileService.GetEndpoint("http"))
+    .WithEnvironment("BOOKS_SERVICE_URL", booksService.GetEndpoint("http"))
     .WaitFor(authBackend)
     .WaitFor(frontendService)
     .WaitFor(feedService)
-    .WaitFor(profileService);
+    .WaitFor(profileService)
+    .WaitFor(booksService);
 
 builder.Build().Run();

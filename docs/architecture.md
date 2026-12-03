@@ -13,12 +13,17 @@ WebAPP/
 ├── README.md                # Главная страница документации
 ├── CONTRIBUTING.md          # Правила разработки
 ├── docs/                    # Данная папка с документацией
-├── tests/                   # Тесты (tests/gateway — для API Gateway)
+├── tests/                   # Тесты
+│   ├── books/               # Разбор EPUB и маршруты books-service (SQLite в памяти)
+│   ├── feed/                # Посты ленты без Elasticsearch
 │   └── gateway/
 │       ├── test_gateway.py
 │       └── requirements-test.txt
+├── postgres/
+│   └── init/
+│       └── 01-booksdb.sql   # CREATE DATABASE booksdb при пустом томе postgres_data
 ├── WebApp.AppHost/          # .NET Aspire AppHost (оркестратор для разработки)
-│   ├── Program.cs           # Топология: 5 Python-сервисов + PostgreSQL + Elasticsearch + NATS
+│   ├── Program.cs           # Топология: 6 Python-сервисов + PostgreSQL + Elasticsearch + NATS
 │   ├── WebApp.AppHost.csproj
 │   ├── GlobalUsings.cs
 │   └── Properties/launchSettings.json
@@ -55,15 +60,24 @@ WebAPP/
 ├── shared-auth/             # Общая модель и сессия Flask-Security
 │   ├── pyproject.toml
 │   └── shared_auth/
-└── feed-service/            # Микросервис ленты (ElasticFeeds)
-    ├── app.py               # Страницы лент и внутренний /internal/following
-    ├── feeds.py             # Обёртка над ElasticFeeds
+├── feed-service/            # Микросервис ленты (ElasticFeeds)
+│   ├── app.py               # Страницы лент, /internal/following и /internal/posts
+│   ├── feeds.py             # Обёртка над ElasticFeeds
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   └── run.py
+└── books-service/           # Книги EPUB и страница читалки
+    ├── app.py               # Страницы, загрузка, публикация в ленту
+    ├── books.py             # Модель book и файл на диске
+    ├── database.py          # Строка подключения booksdb
+    ├── epub.py              # Разбор EPUB
+    ├── static/              # epub.min.js 0.3.93 и jszip.min.js 3.7.1
     ├── Dockerfile
     ├── requirements.txt
     └── run.py
 ```
 
-> **Примечание:** данные пользователей хранятся в PostgreSQL (база `usersdb`, том `postgres_data`). Эту базу читают и авторизация, и кабинет: сессия Flask-Security хранит `fs_uniquifier`, поэтому обоим процессам нужна одна модель и одна база. Посты и подписки — в Elasticsearch (том `es_data`). Локальные файлы этих хранилищ в рабочем каталоге не создаются.
+> **Примечание:** данные пользователей хранятся в PostgreSQL (база `usersdb`, том `postgres_data`). Эту базу читают и авторизация, и кабинет: сессия Flask-Security хранит `fs_uniquifier`, поэтому обоим процессам нужна одна модель и одна база. Книги — отдельная база `booksdb` на том же сервере, файлы EPUB — в томе `books_data` (в Aspire том `webapp-books-data`). Порт сервиса книг на хосте в Aspire — **5105**. Посты и подписки — в Elasticsearch (том `es_data`). Локальные файлы этих хранилищ в рабочем каталоге не создаются. Скрипт `postgres/init/01-booksdb.sql` выполняется только на пустом томе `postgres_data`. Уже заполненный том надо пересоздать или один раз выполнить `CREATE DATABASE booksdb`.
 
 ## 🐳 Сборка и запуск
 
@@ -93,7 +107,7 @@ dotnet run --project WebApp.AppHost
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 ```
 
-Все версии базовых образов и Python-зависимостей зафиксированы (`FROM python:3.11.9-slim`, `postgres:16.4-alpine`, `nats:2.14-alpine`, `elasticsearch:9.2.1`, `requirements.txt` с точными версиями) — это требование [CONTRIBUTING.md](../CONTRIBUTING.md) о воспроизводимости сборок. Контейнеры PostgreSQL, Elasticsearch и NATS оснащены проверками готовности (`healthcheck`): `auth-backend` стартует после PostgreSQL и NATS, `feed-service` — после Elasticsearch, `frontend-service` ожидает готовности NATS. Страница пользователей ходит в ленту по `FEED_SERVICE_URL` без ожидания её старта: если лента ещё не поднялась, таблица открывается с кнопками «Подписаться».
+Все версии базовых образов и Python-зависимостей зафиксированы (`FROM python:3.11.9-slim`, `postgres:16.4-alpine`, `nats:2.14-alpine`, `elasticsearch:9.2.1`, `requirements.txt` с точными версиями) — это требование [CONTRIBUTING.md](../CONTRIBUTING.md) о воспроизводимости сборок. Контейнеры PostgreSQL, Elasticsearch и NATS оснащены проверками готовности (`healthcheck`): `auth-backend` стартует после PostgreSQL и NATS, `feed-service` — после Elasticsearch, `books-service` — после PostgreSQL, `frontend-service` ожидает готовности NATS. Шлюз зависит от сервиса книг. Страница пользователей ходит в ленту по `FEED_SERVICE_URL` без ожидания её старта: если лента ещё не поднялась, таблица открывается с кнопками «Подписаться».
 
 
 
@@ -111,14 +125,17 @@ flowchart TD
         AU["Auth Backend<br/>(порт 5000)"]
         PR["User Profile<br/>(порт 5000)"]
         FD["Feed Service<br/>(порт 5000)"]
+        BK["Books Service<br/>(порт 5000, хост Aspire 5105)"]
         NATS[("NATS JetStream<br/>(порт 4222)")]
         DB[("PostgreSQL: usersdb<br/>(порт 5432)")]
+        BDB[("PostgreSQL: booksdb<br/>(порт 5432)")]
         ES[("Elasticsearch<br/>(порт 9200)")]
     end
 
     Client -->|"HTTP :8080"| GW
     GW -->|"Маршрут: /"| FE
     GW -->|"Маршрут: /feed"| FD
+    GW -->|"Маршрут: /books"| BK
     GW -->|"/dashboard /users /logout"| PR
     GW -->|"/login /register"| AU
     GW -->|"/internal → 404"| GW
@@ -127,9 +144,12 @@ flowchart TD
     NATS -->|"Подписка: user.registered"| FE
     PR -->|"GET /internal/following"| FD
     FD -->|"GET /internal/me и /internal/users"| AU
+    BK -->|"GET /internal/me"| AU
+    BK -->|"POST /internal/posts"| FD
     
     AU -->|"SQLAlchemy (psycopg)"| DB
     PR -->|"та же usersdb"| DB
+    BK -->|"SQLAlchemy (psycopg)"| BDB
     FD -->|"Индексы feeds и network"| ES
     
     classDef client fill:#f9f,stroke:#333,stroke-width:2px;
@@ -138,12 +158,12 @@ flowchart TD
     classDef db fill:#bfb,stroke:#333,stroke-width:2px;
     
     class Client client;
-    class GW,FE,AU,PR,FD service;
+    class GW,FE,AU,PR,FD,BK service;
     class NATS broker;
-    class DB,ES db;
+    class DB,BDB,ES db;
 ```
 
-Шлюз не проксирует `/internal/...`. Сервис ленты вызывает авторизацию по `AUTH_SERVICE_URL`, кабинет вызывает ленту по `FEED_SERVICE_URL`. Оба передают cookie сессии. Авторизация и кабинет подписывают её одним `SECRET_KEY`.
+`usersdb` и `booksdb` — две базы одного PostgreSQL. Шлюз не проксирует `/internal/...`. Сервис ленты и сервис книг вызывают авторизацию по `AUTH_SERVICE_URL`. Кабинет вызывает ленту по `FEED_SERVICE_URL` (`GET /internal/following`), сервис книг — `POST /internal/posts`. Вызовы передают cookie сессии. Авторизация и кабинет подписывают её одним `SECRET_KEY`. Файлы EPUB лежат в томе `books_data`.
 
 ## 🐳 Диаграмма развертывания
 
@@ -160,12 +180,14 @@ flowchart TB
             AU_C["Контейнер: microservice-auth-backend"]
             PR_C["Контейнер: microservice-user-profile"]
             FD_C["Контейнер: microservice-feed"]
-            PG_C["Контейнер: postgres (usersdb)"]
+            BK_C["Контейнер: microservice-books"]
+            PG_C["Контейнер: postgres (usersdb, booksdb)"]
             ES_C["Контейнер: elasticsearch"]
             NATS_C["Контейнер: microservice-nats"]
             
             Vol[("Том: postgres_data")]
             VolEs[("Том: es_data")]
+            VolBooks[("Том: books_data")]
         end
     end
     
@@ -174,13 +196,18 @@ flowchart TB
     GW_C --> AU_C
     GW_C --> PR_C
     GW_C --> FD_C
+    GW_C --> BK_C
     AU_C --> PG_C
     PR_C --> PG_C
+    BK_C -->|"booksdb"| PG_C
     AU_C --> NATS_C
     PR_C -->|"FEED_SERVICE_URL"| FD_C
+    BK_C -->|"POST /internal/posts"| FD_C
+    BK_C -->|"AUTH_SERVICE_URL"| AU_C
     FD_C --> ES_C
     FD_C -->|"AUTH_SERVICE_URL"| AU_C
     FE_C --> NATS_C
     PG_C -.->|"Хранит данные"| Vol
     ES_C -.->|"Хранит посты и подписки"| VolEs
+    BK_C -.->|"Файлы EPUB"| VolBooks
 ```

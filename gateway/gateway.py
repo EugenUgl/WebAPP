@@ -14,6 +14,7 @@ AUTH_SERVICE_URL = os.environ.get("AUTH_SERVICE_URL", "http://auth-backend:5000"
 FRONTEND_SERVICE_URL = os.environ.get("FRONTEND_SERVICE_URL", "http://frontend-service:5000")
 FEED_SERVICE_URL = os.environ.get("FEED_SERVICE_URL", "http://feed-service:5000")
 PROFILE_SERVICE_URL = os.environ.get("PROFILE_SERVICE_URL", "http://user-profile-service:5000")
+BOOKS_SERVICE_URL = os.environ.get("BOOKS_SERVICE_URL", "http://books-service:5000")
 
 
 def _is_profile_path(path: str) -> bool:
@@ -31,6 +32,8 @@ def proxy(path):
         return "<h1>404 Not Found</h1>", 404
     elif path == 'feed' or path.startswith('feed/'):
         url = f"{FEED_SERVICE_URL}/{path}"
+    elif path == 'books' or path.startswith('books/'):
+        url = f"{BOOKS_SERVICE_URL}/{path}"
     elif _is_profile_path(path):
         url = f"{PROFILE_SERVICE_URL}/{path}"
     # login, register и прочие пути авторизации
@@ -59,6 +62,7 @@ def proxy(path):
                     value = value.replace(FRONTEND_SERVICE_URL, f"http://{current_gateway_host}")
                     value = value.replace(FEED_SERVICE_URL, f"http://{current_gateway_host}")
                     value = value.replace(PROFILE_SERVICE_URL, f"http://{current_gateway_host}")
+                    value = value.replace(BOOKS_SERVICE_URL, f"http://{current_gateway_host}")
                 proxy_response.headers[key] = value
                 
         return proxy_response

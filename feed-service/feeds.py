@@ -87,12 +87,49 @@ def _refresh(manager: Manager) -> None:
     connection.indices.refresh(index=manager.network_index)
 
 
-def publish_post(manager: Manager, author_id: str, username: str, text: str) -> str:
+def _filled(value: str | None) -> str | None:
+    """Непустая строка без крайних пробелов, иначе None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
+def publish_post(
+    manager: Manager,
+    author_id: str,
+    username: str,
+    text: str,
+    *,
+    book_id: str | None = None,
+    book_title: str | None = None,
+    chapter_href: str | None = None,
+    chapter_title: str | None = None,
+) -> str:
+    """Пост в ленту. Обычный текст оставляет в extra только text и username.
+
+    Книжный пост добавляет book_id и, если переданы, book_title, а для главы
+    ещё chapter_href и chapter_title. Форма активности прежняя: глагол publish,
+    действующее лицо person, объект post.
+    """
+    extra: dict[str, str] = {"text": text, "username": username}
+    stored_book_id = _filled(book_id)
+    if stored_book_id:
+        extra["book_id"] = stored_book_id
+        stored_title = _filled(book_title)
+        if stored_title:
+            extra["book_title"] = stored_title
+        stored_href = _filled(chapter_href)
+        if stored_href:
+            extra["chapter_href"] = stored_href
+        stored_chapter = _filled(chapter_title)
+        if stored_chapter:
+            extra["chapter_title"] = stored_chapter
     activity = Activity(
         "publish",
         Actor(author_id, "person"),
         Object(str(uuid.uuid4()), "post"),
-        extra={"text": text, "username": username},
+        extra=extra,
     )
     activity_id = manager.add_activity_feed(activity)
     _refresh(manager)

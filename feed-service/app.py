@@ -24,6 +24,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 AUTH_SERVICE_URL = os.environ.get("AUTH_SERVICE_URL", "http://auth-backend:5000").rstrip("/")
+BOOKS_SERVICE_URL = os.environ.get("BOOKS_SERVICE_URL", "http://books-service:5000").rstrip("/")
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = "super-secret-key-for-sessions"
@@ -39,6 +40,8 @@ HTML_PAGE = """
         &nbsp;|&nbsp;
         <a href="{{ url_for('feed') }}">Лента</a>
         &nbsp;|&nbsp;
+        <a href="/books">Книги</a>
+        &nbsp;|&nbsp;
         <a href="/dashboard">Кабинет</a>
     </p>
     {% with messages = get_flashed_messages() %}
@@ -52,6 +55,9 @@ HTML_PAGE = """
         <strong>{{ post.extra.username }}</strong>
         <span>{{ post.published }}</span>
         <p>{{ post.extra.text }}</p>
+        {% if post.extra.book_id %}
+        <p><a href="/books/{{ post.extra.book_id }}{% if post.extra.chapter_href %}?href={{ post.extra.chapter_href|urlencode }}{% endif %}">{{ post.extra.book_title }}{% if post.extra.chapter_title %} — {{ post.extra.chapter_title }}{% endif %}</a></p>
+        {% endif %}
       </li>
       {% endfor %}
     </ul>
@@ -70,6 +76,124 @@ POST_FORM = """
         <button type="submit">Опубликовать</button>
     </fieldset>
 </form>
+"""
+
+# Идентификаторы книг и глав шаблон кладёт в атрибуты. Текст автора в скрипт не попадает.
+BOOK_FORMS = """
+{% set first_chapter = namespace(index=None) %}
+{% if books %}
+{% for chapter in books[0].chapters %}
+{% if first_chapter.index is none %}{% set first_chapter.index = chapter.index %}{% endif %}
+{% endfor %}
+{% endif %}
+<form method="POST" action="/books/from-feed" enctype="multipart/form-data" style="margin: 16px 0 0;">
+    <fieldset style="border: 1px solid #ccc; padding: 12px; margin: 0; width: 100%; box-sizing: border-box;">
+        <legend>Опубликовать книгу</legend>
+        <input type="file" name="file" accept=".epub,application/epub+zip" required><br><br>
+        <input type="text" name="text" placeholder="Короткий текст" style="width: 100%; box-sizing: border-box;"><br><br>
+        <button type="submit">Опубликовать</button>
+    </fieldset>
+</form>
+<form id="add-chapter-form" method="POST" action="{% if books %}/books/{{ books[0].id }}/chapters{% endif %}" style="margin: 16px 0 0;">
+    <fieldset style="border: 1px solid #ccc; padding: 12px; margin: 0; width: 100%; box-sizing: border-box;">
+        <legend>Добавить главу</legend>
+        {% if books %}
+        <select id="add-chapter-book" required style="width: 100%; box-sizing: border-box;">
+            {% for book in books %}
+            <option value="{{ book.id }}">{{ book.title }}</option>
+            {% endfor %}
+        </select><br><br>
+        <input type="text" name="title" placeholder="Название главы" required style="width: 100%; box-sizing: border-box;"><br><br>
+        <textarea name="text" rows="4" placeholder="Текст главы" required style="width: 100%; box-sizing: border-box;"></textarea><br><br>
+        <button type="submit">Добавить</button>
+        {% else %}
+        <p>Нет книг</p>
+        {% endif %}
+    </fieldset>
+</form>
+<form id="update-chapter-form" method="POST" action="{% if books %}/books/{{ books[0].id }}/chapters{% if first_chapter.index is not none %}/{{ first_chapter.index }}{% endif %}{% endif %}" style="margin: 16px 0 0;">
+    <fieldset style="border: 1px solid #ccc; padding: 12px; margin: 0; width: 100%; box-sizing: border-box;">
+        <legend>Обновить главу</legend>
+        {% if books %}
+        <select id="update-chapter-book" required style="width: 100%; box-sizing: border-box;">
+            {% for book in books %}
+            <option value="{{ book.id }}">{{ book.title }}</option>
+            {% endfor %}
+        </select><br><br>
+        <select id="update-chapter-index" required style="width: 100%; box-sizing: border-box;">
+            {% for book in books %}
+            {% for chapter in book.chapters %}
+            <option value="{{ chapter.index }}" data-book="{{ book.id }}">{{ chapter.title }}</option>
+            {% endfor %}
+            {% endfor %}
+        </select><br><br>
+        <textarea name="text" rows="4" placeholder="Новый текст" required style="width: 100%; box-sizing: border-box;"></textarea><br><br>
+        <button type="submit">Обновить</button>
+        {% else %}
+        <p>Нет книг</p>
+        {% endif %}
+    </fieldset>
+</form>
+{% if books %}
+<script>
+(function () {
+    var addForm = document.getElementById("add-chapter-form");
+    var addBook = document.getElementById("add-chapter-book");
+    var updateForm = document.getElementById("update-chapter-form");
+    var updateBook = document.getElementById("update-chapter-book");
+    var updateChapter = document.getElementById("update-chapter-index");
+
+    function syncAdd() {
+        addForm.action = "/books/" + encodeURIComponent(addBook.value) + "/chapters";
+    }
+
+    function syncUpdate() {
+        var bookId = updateBook.value;
+        var options = updateChapter.getElementsByTagName("option");
+        var chosen = null;
+        for (var i = 0; i < options.length; i++) {
+            var visible = options[i].getAttribute("data-book") === bookId;
+            options[i].hidden = !visible;
+            options[i].disabled = !visible;
+            if (!visible) {
+                options[i].selected = false;
+            } else if (options[i].selected && chosen === null) {
+                chosen = options[i];
+            }
+        }
+        if (chosen === null) {
+            for (var j = 0; j < options.length; j++) {
+                if (!options[j].disabled) {
+                    options[j].selected = true;
+                    chosen = options[j];
+                    break;
+                }
+            }
+        }
+        var button = updateForm.querySelector("button");
+        if (chosen === null) {
+            updateForm.action = "/books/" + encodeURIComponent(bookId) + "/chapters";
+            if (button) {
+                button.disabled = true;
+            }
+            return;
+        }
+        if (button) {
+            button.disabled = false;
+        }
+        updateForm.action = "/books/" + encodeURIComponent(bookId) + "/chapters/" + encodeURIComponent(chosen.value);
+    }
+
+    addBook.addEventListener("change", syncAdd);
+    addForm.addEventListener("submit", syncAdd);
+    updateBook.addEventListener("change", syncUpdate);
+    updateChapter.addEventListener("change", syncUpdate);
+    updateForm.addEventListener("submit", syncUpdate);
+    syncAdd();
+    syncUpdate();
+})();
+</script>
+{% endif %}
 """
 
 AUTHOR_SUBSCRIBE_FORM = """
@@ -161,6 +285,54 @@ def lookup_users(ids: list[str]) -> list[dict]:
     ]
 
 
+def author_books() -> list[dict]:
+    """Книги текущего автора и их главы. Сбой сервиса книг — пустой список."""
+    try:
+        response = requests.get(
+            f"{BOOKS_SERVICE_URL}/internal/books",
+            cookies=request.cookies,
+            timeout=5,
+        )
+    except requests.RequestException as exc:
+        logger.error("Сервис книг недоступен: %s", exc)
+        return []
+    if response.status_code != 200:
+        logger.error("Сервис книг вернул %s", response.status_code)
+        return []
+    try:
+        payload = response.json()
+    except ValueError:
+        logger.error("Некорректный ответ списка книг")
+        return []
+    if not isinstance(payload, list):
+        return []
+    books = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        book_id = item.get("id")
+        if not isinstance(book_id, str) or not book_id.strip():
+            continue
+        title = item.get("title")
+        if not isinstance(title, str):
+            title = ""
+        chapters = []
+        raw_chapters = item.get("chapters")
+        if isinstance(raw_chapters, list):
+            for chapter in raw_chapters:
+                if not isinstance(chapter, dict):
+                    continue
+                index = chapter.get("index")
+                if isinstance(index, bool) or not isinstance(index, int):
+                    continue
+                chapter_title = chapter.get("title")
+                if not isinstance(chapter_title, str):
+                    chapter_title = ""
+                chapters.append({"index": index, "title": chapter_title})
+        books.append({"id": book_id.strip(), "title": title, "chapters": chapters})
+    return books
+
+
 def require_user():
     user = current_user()
     if user is None:
@@ -195,10 +367,14 @@ def home():
         people=subscribers,
         empty_text="Нет подписчиков",
     )
+    forms = render_template_string(POST_FORM) + render_template_string(
+        BOOK_FORMS,
+        books=author_books(),
+    )
     return render_template_string(
         HTML_PAGE,
         title="Домашняя лента",
-        body=row + render_template_string(POST_FORM),
+        body=row + forms,
         posts=home_posts(manager, author_id),
     )
 
@@ -264,6 +440,49 @@ def create_post():
     publish_post(manager, str(user["id"]), user["username"], text)
     flash("Пост опубликован.")
     return redirect(url_for("home"))
+
+
+def _json_text(payload: dict, key: str) -> str | None:
+    """Непустая строка поля JSON. Число, пустота и пробелы — не строка."""
+    value = payload.get(key)
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
+@app.route("/internal/posts", methods=["POST"])
+def internal_posts():
+    """Пост со ссылкой на книгу или главу. Снаружи шлюз путь не выпускает.
+
+    Сервис книг вызывает этот адрес напрямую и передаёт cookie сессии.
+    Обязательны непустые text и book_id. book_title, chapter_href и
+    chapter_title сохраняются, только если это непустые строки.
+    """
+    user = current_user()
+    if user is None:
+        return jsonify({"error": "unauthorized"}), 401
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "text and book_id are required"}), 400
+
+    text = _json_text(payload, "text")
+    book_id = _json_text(payload, "book_id")
+    if text is None or book_id is None:
+        return jsonify({"error": "text and book_id are required"}), 400
+
+    activity_id = publish_post(
+        manager,
+        str(user["id"]),
+        user["username"],
+        text,
+        book_id=book_id,
+        book_title=_json_text(payload, "book_title"),
+        chapter_href=_json_text(payload, "chapter_href"),
+        chapter_title=_json_text(payload, "chapter_title"),
+    )
+    return jsonify({"id": activity_id}), 201
 
 
 @app.route("/internal/following")

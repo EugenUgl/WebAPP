@@ -25,6 +25,8 @@ HTML_DASHBOARD = """
         <a href="/feed/home">Домашняя лента</a>
         &nbsp;|&nbsp;
         <a href="/feed">Лента</a>
+        &nbsp;|&nbsp;
+        <a href="/books">Книги</a>
     </p>
     <p><a href="/users">Пользователи</a></p>
     <a href="/logout">Выйти из аккаунта</a>

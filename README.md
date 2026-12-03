@@ -35,7 +35,7 @@
    * **http://localhost:15101** — профиль `http`.
 4. Войдите в панель мониторинга с помощью токена: при запуске AppHost выводит в консоль готовую ссылку вида `https://localhost:17101/login?t=<токен>` (для профиля `http` — `http://localhost:15101/login?t=<токен>`). Достаточно перейти по этой ссылке либо скопировать значение токена в форму входа на странице панели. При каждом перезапуске AppHost создаёт новый токен.
 5. В панели мониторинга:
-   * в разделе **`All resources`** показаны все запущенные ресурсы и их состояние: `postgres`, `usersdb`, `elasticsearch`, `nats`, `flask-auth-service`, `feed-service`, `frontend-service`, `gateway`;
+   * в разделе **`All resources`** показаны все запущенные ресурсы и их состояние: `postgres`, `usersdb`, `booksdb`, `elasticsearch`, `nats`, `flask-auth-service`, `feed-service`, `books-service`, `frontend-service`, `gateway`;
    * в разделе **`Console logs`** доступны журналы каждого ресурса в реальном времени.
 
 Подробнее — [docs/services/aspire-apphost.md](docs/services/aspire-apphost.md).
@@ -83,6 +83,7 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
     *   [Личный кабинет](docs/services/user-profile-service.md)
     *   [Frontend Service](docs/services/frontend-service.md)
     *   [Сервис ленты](docs/services/feed-service.md)
+    *   [Сервис книг](docs/services/books-service.md)
     *   [.NET Aspire AppHost (оркестратор)](docs/services/aspire-apphost.md)
 
 ## 🛠 Технологический стек
@@ -94,6 +95,7 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 *   **Аутентификация:** Flask-Security-Too 5.9.2 (общая сессия авторизации и кабинета). Пароли считает `werkzeug` (`scrypt`)
 *   **Брокер сообщений:** NATS 2.14 (JetStream), клиент `nats-py` 2.9.0
 *   **Лента:** ElasticFeeds `stable-9.2.1`, Elasticsearch 9.2.1
+*   **Читалка:** epub.js 0.3.93 и JSZip 3.7.1 в образе сервиса книг. Эта сборка epub.js ждёт глобальный JSZip, поэтому оба файла лежат в репозитории
 *   **Тесты:** pytest 8.2.0, pytest-mock 3.14.0
 *   **Оркестрация (dev):** .NET Aspire 17.0.0 на .NET 10
 *   **Контейнеризация:** Docker, Docker Compose

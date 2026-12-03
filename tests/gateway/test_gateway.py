@@ -124,9 +124,33 @@ def test_feed_user_routes_to_feed_service(mock_request, client):
     assert kwargs["url"] == "http://feed-service:5000/feed/users/someone"
 
 
+@patch("gateway.gateway.requests.request")
+def test_books_routes_to_books_service(mock_request, client):
+    """Запрос на /books должен уйти в сервис книг."""
+    mock_request.return_value = Mock(content=b"books", status_code=200, headers={})
+    client.get("/books")
+    mock_request.assert_called_once()
+    _, kwargs = mock_request.call_args
+    assert kwargs["url"] == "http://books-service:5000/books"
+
+
 def test_internal_route_is_hidden(client):
     """Внутренний маршрут авторизации снаружи не проксируется."""
     response = client.get("/internal/me")
+    assert response.status_code == 404
+    assert b"404 Not Found" in response.data
+
+
+def test_internal_posts_route_is_hidden(client):
+    """Внутренний маршрут поста книги снаружи не проксируется."""
+    response = client.get("/internal/posts")
+    assert response.status_code == 404
+    assert b"404 Not Found" in response.data
+
+
+def test_internal_books_route_is_hidden(client):
+    """Внутренний список книг снаружи не проксируется."""
+    response = client.get("/internal/books")
     assert response.status_code == 404
     assert b"404 Not Found" in response.data
 
