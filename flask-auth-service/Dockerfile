@@ -1,4 +1,5 @@
 # --- Auth Backend Service ---
+# Контекст сборки — корень репозитория: в образ нужен и shared-auth.
 FROM python:3.11.9-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -6,12 +7,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Слой зависимостей отдельно от кода — кешируется между сборками
-COPY requirements.txt .
-RUN pip install --no-cache-dir --trusted-host pypi.org --trusted-host pypi.pythonhosted.org --trusted-host files.pythonhosted.org -r requirements.txt
+COPY shared-auth /tmp/shared-auth
+COPY flask-auth-service/requirements.txt .
+RUN pip install --no-cache-dir --trusted-host pypi.org --trusted-host pypi.pythonhosted.org --trusted-host files.pythonhosted.org /tmp/shared-auth -r requirements.txt
 
-# Код приложения
-COPY . .
+COPY flask-auth-service/ .
 
 EXPOSE 5000
 

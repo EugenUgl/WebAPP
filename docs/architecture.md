@@ -18,7 +18,7 @@ WebAPP/
 │       ├── test_gateway.py
 │       └── requirements-test.txt
 ├── WebApp.AppHost/          # .NET Aspire AppHost (оркестратор для разработки)
-│   ├── Program.cs           # Топология: 4 Python-сервиса + PostgreSQL + Elasticsearch + NATS
+│   ├── Program.cs           # Топология: 5 Python-сервисов + PostgreSQL + Elasticsearch + NATS
 │   ├── WebApp.AppHost.csproj
 │   ├── GlobalUsings.cs
 │   └── Properties/launchSettings.json
@@ -39,12 +39,22 @@ WebAPP/
 │   ├── app/
 │   │   ├── __init__.py      # Инициализация Flask и подключения к PostgreSQL
 │   │   ├── events.py        # Публикация событий в NATS
-│   │   ├── models.py        # Модель User
-│   │   └── routes.py        # HTTP-маршруты
+│   │   ├── models.py        # Реэкспорт User из shared-auth
+│   │   └── routes.py        # Регистрация, вход и /internal
 │   ├── Dockerfile
 │   ├── .dockerignore
-│   ├── requirements.txt     # Flask + SQLAlchemy + psycopg + nats-py
+│   ├── requirements.txt     # Flask + Flask-Security + psycopg + nats-py
 │   └── run.py
+├── user-profile-service/    # Личный кабинет
+│   ├── app/
+│   │   ├── __init__.py
+│   │   └── routes.py        # /dashboard, /users, /logout
+│   ├── Dockerfile
+│   ├── requirements.txt
+│   └── run.py
+├── shared-auth/             # Общая модель и сессия Flask-Security
+│   ├── pyproject.toml
+│   └── shared_auth/
 └── feed-service/            # Микросервис ленты (ElasticFeeds)
     ├── app.py               # Страницы лент и внутренний /internal/following
     ├── feeds.py             # Обёртка над ElasticFeeds
@@ -53,7 +63,7 @@ WebAPP/
     └── run.py
 ```
 
-> **Примечание:** данные пользователей хранятся в отдельном контейнере PostgreSQL (база `usersdb`) с постоянным томом Docker (`postgres_data` в Docker Compose и именованный том данных в .NET Aspire). Посты и подписки — в Elasticsearch (том `es_data`). Локальные файлы этих хранилищ в рабочем каталоге не создаются.
+> **Примечание:** данные пользователей хранятся в PostgreSQL (база `usersdb`, том `postgres_data`). Эту базу читают и авторизация, и кабинет: сессия Flask-Security хранит `fs_uniquifier`, поэтому обоим процессам нужна одна модель и одна база. Посты и подписки — в Elasticsearch (том `es_data`). Локальные файлы этих хранилищ в рабочем каталоге не создаются.
 
 ## 🐳 Сборка и запуск
 
@@ -99,6 +109,7 @@ flowchart TD
         GW["API Gateway<br/>(порт 80)"]
         FE["Frontend Service<br/>(порт 5000)"]
         AU["Auth Backend<br/>(порт 5000)"]
+        PR["User Profile<br/>(порт 5000)"]
         FD["Feed Service<br/>(порт 5000)"]
         NATS[("NATS JetStream<br/>(порт 4222)")]
         DB[("PostgreSQL: usersdb<br/>(порт 5432)")]
@@ -108,15 +119,17 @@ flowchart TD
     Client -->|"HTTP :8080"| GW
     GW -->|"Маршрут: /"| FE
     GW -->|"Маршрут: /feed"| FD
-    GW -->|"Остальные пути"| AU
+    GW -->|"/dashboard /users /logout"| PR
+    GW -->|"/login /register"| AU
     GW -->|"/internal → 404"| GW
     
     AU -->|"Публикация: user.registered"| NATS
     NATS -->|"Подписка: user.registered"| FE
-    AU -->|"GET /internal/following"| FD
+    PR -->|"GET /internal/following"| FD
     FD -->|"GET /internal/me и /internal/users"| AU
     
     AU -->|"SQLAlchemy (psycopg)"| DB
+    PR -->|"та же usersdb"| DB
     FD -->|"Индексы feeds и network"| ES
     
     classDef client fill:#f9f,stroke:#333,stroke-width:2px;
@@ -125,12 +138,12 @@ flowchart TD
     classDef db fill:#bfb,stroke:#333,stroke-width:2px;
     
     class Client client;
-    class GW,FE,AU,FD service;
+    class GW,FE,AU,PR,FD service;
     class NATS broker;
     class DB,ES db;
 ```
 
-Шлюз не проксирует `/internal/...`. Сервис ленты и страница пользователей вызывают эти пути напрямую по адресам внутри сети контейнеров (`AUTH_SERVICE_URL`, `FEED_SERVICE_URL`) и передают cookie сессии.
+Шлюз не проксирует `/internal/...`. Сервис ленты вызывает авторизацию по `AUTH_SERVICE_URL`, кабинет вызывает ленту по `FEED_SERVICE_URL`. Оба передают cookie сессии. Авторизация и кабинет подписывают её одним `SECRET_KEY`.
 
 ## 🐳 Диаграмма развертывания
 
@@ -145,6 +158,7 @@ flowchart TB
             GW_C["Контейнер: microservice-gateway"]
             FE_C["Контейнер: microservice-frontend"]
             AU_C["Контейнер: microservice-auth-backend"]
+            PR_C["Контейнер: microservice-user-profile"]
             FD_C["Контейнер: microservice-feed"]
             PG_C["Контейнер: postgres (usersdb)"]
             ES_C["Контейнер: elasticsearch"]
@@ -158,10 +172,12 @@ flowchart TB
     Port8080 --> GW_C
     GW_C --> FE_C
     GW_C --> AU_C
+    GW_C --> PR_C
     GW_C --> FD_C
     AU_C --> PG_C
+    PR_C --> PG_C
     AU_C --> NATS_C
-    AU_C -->|"FEED_SERVICE_URL"| FD_C
+    PR_C -->|"FEED_SERVICE_URL"| FD_C
     FD_C --> ES_C
     FD_C -->|"AUTH_SERVICE_URL"| AU_C
     FE_C --> NATS_C

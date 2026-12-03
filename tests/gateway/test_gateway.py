@@ -72,6 +72,39 @@ def test_connection_error_returns_502(mock_request, client):
 
 
 @patch("gateway.gateway.requests.request")
+def test_dashboard_routes_to_profile(mock_request, client):
+    """Кабинет обслуживает отдельный сервис, не авторизация."""
+    mock_request.return_value = Mock(content=b"cabinet", status_code=200, headers={})
+    client.get("/dashboard")
+    mock_request.assert_called_once()
+    _, kwargs = mock_request.call_args
+    assert kwargs["url"] == "http://user-profile-service:5000/dashboard"
+
+
+@patch("gateway.gateway.requests.request")
+def test_users_routes_to_profile(mock_request, client):
+    """Список пользователей и смена прав идут в сервис кабинета."""
+    mock_request.return_value = Mock(content=b"users", status_code=200, headers={})
+    client.post("/users/2/admin", data={"is_admin": "1"})
+    mock_request.assert_called_once()
+    _, kwargs = mock_request.call_args
+    assert kwargs["url"] == "http://user-profile-service:5000/users/2/admin"
+
+
+@patch("gateway.gateway.requests.request")
+def test_profile_location_header_rewritten(mock_request, client):
+    """Location кабинета переписывается на адрес шлюза."""
+    mock_request.return_value = Mock(
+        content=b"redirect",
+        status_code=302,
+        headers={"Location": "http://user-profile-service:5000/users"},
+    )
+    response = client.get("/logout", base_url="http://localhost:8080")
+    assert response.status_code == 302
+    assert response.headers["Location"] == "http://localhost:8080/users"
+
+
+@patch("gateway.gateway.requests.request")
 def test_feed_routes_to_feed_service(mock_request, client):
     """Запрос на /feed/home должен уйти в сервис ленты."""
     mock_request.return_value = Mock(content=b"feed", status_code=200, headers={})

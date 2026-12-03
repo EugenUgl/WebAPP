@@ -1,19 +1,18 @@
 # 🔐 Auth Backend Service
 
 ## Описание
-Микросервис, отвечающий за управление пользователями, безопасность и аутентификацию. Изолирован от внешнего мира (доступен только через шлюз и внутри сети контейнеров). Хранит учётные записи в выделенной базе данных PostgreSQL (`usersdb`).
+Микросервис регистрации и входа. Изолирован от внешнего мира (доступен только через шлюз и внутри сети контейнеров). Хранит учётные записи в PostgreSQL (`usersdb`). Страницы кабинета (`/dashboard`, `/users`, `/logout`) отдаёт `user-profile-service`. Оба процесса поднимают Flask-Security-Too `5.9.2` с одним `SECRET_KEY`, одним `SECURITY_PASSWORD_SALT` и моделью из пакета `shared-auth`. В сессии лежит `fs_uniquifier`, не числовой `id`.
 
 ## Ответственности
 *   Регистрация новых пользователей (хеширование паролей через `werkzeug.security`, поле `password_hash` длиной до 255 символов для хешей `scrypt`).
-*   Аутентификация (проверка паролей, создание сессий).
+*   Аутентификация: пароль проверяется `werkzeug` (`scrypt`), затем `flask_security.login_user` открывает сессию. Хешер Flask-Security не используется, чтобы старые хеши подходили без смены.
 *   Хранение данных в PostgreSQL (база `usersdb`, через `Flask-SQLAlchemy` и драйвер `psycopg`).
 *   Формирование URI базы данных из переменных окружения (`DATABASE_URL` в Docker Compose или разбор строки `ConnectionStrings__usersdb` формата ADO.NET в .NET Aspire), проверка соединения (`pool_pre_ping`) и повторные попытки инициализации схемы при старте контейнера.
 *   Публикация события `user.registered` в брокер NATS JetStream после успешной регистрации.
-*   Управление ролями: флаги `is_owner` (владелец) и `is_admin` (администратор) у `User`. Просмотр `GET /users` защищён декоратором `login_required` и открыт любому вошедшему. Декоратор `admin_required` защищает только смену прав `POST /users/<id>/admin`. Гостя перенаправляют на `/login`, вошедшему без прав администратора на смену роли возвращается `403`.
-*   Кнопки подписки на странице `/users`. Перед отрисовкой таблицы сервис запрашивает `GET {FEED_SERVICE_URL}/internal/following` с cookie сессии и таймаутом 5 с. Адрес берётся из `FEED_SERVICE_URL` (в Docker Compose — `http://feed-service:5000`, в Aspire — конечная точка контейнера ленты). Если лента недоступна или ответ не `200`, таблица всё равно открывается, а в чужих строках остаётся «Подписаться».
+*   Флаги `is_owner` и `is_admin` задаются при регистрации. Смена прав и страница `/users` живут в кабинете. Владельца назначает только этот сервис.
 *   Внутренний поиск `GET /internal/users?ids=1,3`: JSON `[{"id", "username"}]` в порядке запроса, ненайденные пропускаются. Пустой `ids` — `[]`, без сессии — `401`. Шлюз путь не выпускает. Им пользуется сервис ленты для рядов «Подписки» и «Подписчики». Поиск по логину остаётся на `GET /internal/users/<username>`.
 *   Назначение владельца первому зарегистрированному пользователю: в `register()` перед проверкой «таблица пуста» берётся транзакционная блокировка `pg_advisory_xact_lock(hashtext('users_owner_lock'))`, поэтому два одновременных запроса не создадут двух владельцев. Блокировка снимается при `commit()`.
-*   Автоматическая миграция схемы в `_init_db`: после `db.create_all()` выполняется идемпотентная команда `ALTER TABLE "user" ADD COLUMN IF NOT EXISTS ...` для колонок `is_owner` и `is_admin`. Если пользователи уже есть, а владельца нет, владельцем (и администратором) назначается пользователь с наименьшим `id`.
+*   Автоматическая миграция схемы в `_init_db`: после `db.create_all()` добавляются колонки `is_owner`, `is_admin` и, для уже существующей таблицы, `fs_uniquifier` (старым строкам проставляется уникальное значение). Кабинет схему не меняет. Если пользователи уже есть, а владельца нет, владельцем (и администратором) назначается пользователь с наименьшим `id`.
 *   Защита владельца: его роль нельзя изменить через интерфейс (`400`), поле `password_hash` в списке пользователей не выводится.
 
 ## UML: Диаграмма классов
@@ -31,11 +30,6 @@ classDiagram
     class AuthRoutes {
         +register()
         +login()
-        +dashboard()
-        +logout()
-        +users()
-        +followed_author_ids()
-        +set_admin(user_id)
         +internal_me()
         +internal_users()
         +internal_user(username)
@@ -79,25 +73,27 @@ sequenceDiagram
 
 ## UML: Диаграмма последовательности (Список пользователей)
 
+Страницу отдаёт кабинет. Авторизация в этом сценарии не участвует.
+
 ```mermaid
 sequenceDiagram
     actor User as Вошедший пользователь
     participant GW as API Gateway
-    participant Auth as Auth Service
+    participant Profile as User Profile
     participant Feed as Feed Service
     participant DB as PostgreSQL
 
     User->>GW: GET /users
-    GW->>Auth: GET /users
-    Auth->>Feed: GET /internal/following (cookie, 5 с)
+    GW->>Profile: GET /users
+    Profile->>Feed: GET /internal/following (cookie, 5 с)
     alt Лента ответила 200
-        Feed-->>Auth: {"ids": ["1", "3"]}
+        Feed-->>Profile: {"ids": ["1", "3"]}
     else Лента недоступна
-        Feed-->>Auth: ошибка, список пуст
+        Feed-->>Profile: ошибка, список пуст
     end
-    Auth->>DB: Все пользователи по id
-    DB-->>Auth: строки таблицы
-    Auth-->>GW: HTML, в чужой строке Подписаться или Отписаться
+    Profile->>DB: Все пользователи по id
+    DB-->>Profile: строки таблицы
+    Profile-->>GW: HTML, в чужой строке Подписаться или Отписаться
     GW-->>User: 200 HTML
 ```
 
@@ -107,27 +103,27 @@ sequenceDiagram
 sequenceDiagram
     actor Admin as Администратор
     participant GW as API Gateway
-    participant Auth as Auth Service
+    participant Profile as User Profile
     participant DB as PostgreSQL (usersdb)
     
     Admin->>GW: POST /users/id/admin (is_admin=1)
-    GW->>Auth: POST /users/id/admin (is_admin=1)
-    Auth->>Auth: admin_required: проверка current_user.is_admin
-    Auth->>DB: Поиск User по id
-    DB-->>Auth: User найден (иначе 404)
-    Auth->>Auth: Цель не владелец (иначе 400)
-    Auth->>DB: Обновление is_admin и commit
-    DB-->>Auth: Успешно сохранено
-    Auth-->>GW: 302 перенаправление на /users
+    GW->>Profile: POST /users/id/admin (is_admin=1)
+    Profile->>Profile: admin_required: проверка current_user.is_admin
+    Profile->>DB: Поиск User по id
+    DB-->>Profile: User найден (иначе 404)
+    Profile->>Profile: Цель не владелец (иначе 400)
+    Profile->>DB: Обновление is_admin и commit
+    DB-->>Profile: Успешно сохранено
+    Profile-->>GW: 302 перенаправление на /users
     GW-->>Admin: 302 перенаправление на /users
 ```
 
 ## 🛠 Технологический стек и стиль кода
 
 *   **Язык:** Python 3.11
-*   **Фреймворк:** Flask 3.0.3
+*   **Фреймворк:** Flask 3.1.3
 *   **СУБД и ORM:** PostgreSQL (база `usersdb`), `Flask-SQLAlchemy` 3.1.1, драйвер `psycopg[binary]` 3.2.3
-*   **Аутентификация:** `Flask-Login` 0.6.3
+*   **Аутентификация:** Flask-Security-Too 5.9.2, общая с кабинетом через пакет `shared-auth`. Пароль проверяет `werkzeug`
 *   **Брокер сообщений:** `nats-py` 2.9.0 (публикация в NATS JetStream)
 *   **Стиль кода:** 
     *   Строгое соблюдение **PEP 8** и актуального API SQLAlchemy 2.0 (`db.session.get(User, int(user_id))`).

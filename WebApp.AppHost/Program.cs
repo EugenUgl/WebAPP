@@ -7,7 +7,7 @@
 // Панель:  https://localhost:17101 (профиль https) или http://localhost:15101 (профиль http)
 //
 // Образы собираются из Dockerfile сервисов. Переменная PORT не задаётся:
-// процессы слушают порты по умолчанию (5000, 5000 и 80), совпадающие с targetPort.
+// процессы слушают порты по умолчанию (5000 и 80), совпадающие с targetPort.
 var builder = DistributedApplication.CreateBuilder(args);
 
 // --- Брокер сообщений -------------------------------------------------------
@@ -44,12 +44,17 @@ var elasticsearch = builder.AddContainer(
 // --- Auth Backend -----------------------------------------------------------
 // Flask-приложение. WithReference передаёт строки подключения в
 // ConnectionStrings__usersdb и ConnectionStrings__nats.
-var authBackend = builder.AddDockerfile("flask-auth-service", "../flask-auth-service")
+var authBackend = builder.AddDockerfile(
+        "flask-auth-service",
+        "..",
+        "flask-auth-service/Dockerfile")
     .WithHttpEndpoint(port: 5101, targetPort: 5000)
     .WithReference(usersDb)
     .WaitFor(usersDb)
     .WithReference(nats)
-    .WaitFor(nats);
+    .WaitFor(nats)
+    .WithEnvironment("SECRET_KEY", "super-secret-key-for-sessions")
+    .WithEnvironment("SECURITY_PASSWORD_SALT", "super-secret-password-salt");
 
 // --- Frontend Service -------------------------------------------------------
 // Отдаёт лендинг и слушает поток событий user.registered из JetStream.
@@ -68,7 +73,19 @@ var feedService = builder.AddDockerfile("feed-service", "../feed-service")
     .WaitFor(elasticsearch)
     .WaitFor(authBackend);
 
-authBackend.WithEnvironment("FEED_SERVICE_URL", feedService.GetEndpoint("http"));
+// --- Личный кабинет ---------------------------------------------------------
+// Та же база usersdb и те же секреты сессии, что у авторизации.
+// Схему не мигрирует: стартует после auth, когда таблицы уже есть.
+var profileService = builder.AddDockerfile(
+        "user-profile-service",
+        "..",
+        "user-profile-service/Dockerfile")
+    .WithHttpEndpoint(port: 5104, targetPort: 5000)
+    .WithReference(usersDb)
+    .WaitFor(authBackend)
+    .WithEnvironment("SECRET_KEY", "super-secret-key-for-sessions")
+    .WithEnvironment("SECURITY_PASSWORD_SALT", "super-secret-password-salt")
+    .WithEnvironment("FEED_SERVICE_URL", feedService.GetEndpoint("http"));
 
 // --- API Gateway ------------------------------------------------------------
 // Единственная внешняя точка входа. GetEndpoint("http") для контейнера-потребителя
@@ -78,8 +95,10 @@ builder.AddDockerfile("gateway", "../gateway")
     .WithEnvironment("AUTH_SERVICE_URL", authBackend.GetEndpoint("http"))
     .WithEnvironment("FRONTEND_SERVICE_URL", frontendService.GetEndpoint("http"))
     .WithEnvironment("FEED_SERVICE_URL", feedService.GetEndpoint("http"))
+    .WithEnvironment("PROFILE_SERVICE_URL", profileService.GetEndpoint("http"))
     .WaitFor(authBackend)
     .WaitFor(frontendService)
-    .WaitFor(feedService);
+    .WaitFor(feedService)
+    .WaitFor(profileService);
 
 builder.Build().Run();

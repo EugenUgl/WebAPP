@@ -8,8 +8,9 @@
 *   Маршрутизировать запросы на основе URL:
     *   `/` -> `http://frontend-service:5000`
     *   `/feed` и `/feed/...` -> `http://feed-service:5000`
+    *   `/dashboard`, `/users`, `/users/...`, `/logout` -> `http://user-profile-service:5000`
     *   `/internal` и `/internal/...` -> `404`, без проксирования
-    *   Все остальные пути -> `http://auth-backend:5000`
+    *   Все остальные пути (`/login`, `/register`) -> `http://auth-backend:5000`
 *   Пробрасывать заголовки (включая `Cookie` для сессий) и тело запроса.
 *   Переписывать заголовки `Location` в ответах (редиректах), чтобы браузер не узнал внутренние IP-адреса контейнеров.
 
@@ -59,4 +60,4 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 
 Образ для тестов — `gateway/Dockerfile.test`. Контекст сборки — корень проекта (нужны одновременно `gateway/` и `tests/`), зависимости — `gateway/requirements.txt` + `gateway/requirements-test.txt` (точные версии).
 
-Покрытые сценарии: маршрутизация `/` → frontend, `/feed` и `/feed/...` → сервис ленты, `/internal/...` → `404` без проксирования, остальных путей → auth, проброс заголовков (кроме `Host`), переписывание `Location`, ответ `502` при `ConnectionError`, передача тела запроса.
+Покрытые сценарии: маршрутизация `/` → frontend, `/feed` и `/feed/...` → сервис ленты, `/dashboard` и `/users` → кабинет, `/internal/...` → `404` без проксирования, `/login` → auth, проброс заголовков (кроме `Host`), переписывание `Location` (включая адрес кабинета), ответ `502` при `ConnectionError`, передача тела запроса.

@@ -7,10 +7,12 @@ services:
       - "8080:80"
     environment:
       FEED_SERVICE_URL: http://feed-service:5000
+      PROFILE_SERVICE_URL: http://user-profile-service:5000
     depends_on:
       - auth-backend
       - frontend-service
       - feed-service
+      - user-profile-service
     networks:
       - microservice_network
     restart: unless-stopped
@@ -53,11 +55,13 @@ services:
 
   auth-backend:
     build:
-      context: ./flask-auth-service
+      context: .
+      dockerfile: flask-auth-service/Dockerfile
     container_name: microservice-auth-backend
     environment:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/usersdb
-      FEED_SERVICE_URL: http://feed-service:5000
+      SECRET_KEY: super-secret-key-for-sessions
+      SECURITY_PASSWORD_SALT: super-secret-password-salt
     depends_on:
       postgres:
         condition: service_healthy
@@ -96,6 +100,23 @@ services:
       timeout: 10s
       retries: 20
       start_period: 40s
+    networks:
+      - microservice_network
+    restart: unless-stopped
+
+  user-profile-service:
+    build:
+      context: .
+      dockerfile: user-profile-service/Dockerfile
+    container_name: microservice-user-profile
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/usersdb
+      FEED_SERVICE_URL: http://feed-service:5000
+      SECRET_KEY: super-secret-key-for-sessions
+      SECURITY_PASSWORD_SALT: super-secret-password-salt
+    depends_on:
+      auth-backend:
+        condition: service_healthy
     networks:
       - microservice_network
     restart: unless-stopped

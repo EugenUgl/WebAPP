@@ -45,3 +45,7 @@ obj/
 # Локальный конфиг Aspire CLI
 aspire.config.json
 .aspire/
+
+# Сборка локального пакета shared-auth
+shared-auth/build/
+shared-auth/*.egg-info/

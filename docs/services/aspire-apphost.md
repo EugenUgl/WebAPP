@@ -55,6 +55,7 @@ dotnet run --project WebApp.AppHost
 | `flask-auth-service` | контейнер | 5101 | 5000 | Аутентификация, работа с БД `usersdb` |
 | `frontend-service` | контейнер | 5102 | 5000 | Главная страница + подписчик JetStream |
 | `feed-service` | контейнер | 5103 | 5000 | Ленты ElasticFeeds |
+| `user-profile-service` | контейнер | 5104 | 5000 | Личный кабинет: `/dashboard`, `/users`, `/logout` |
 | `postgres` | контейнер | случайный | 5432 | Сервер СУБД PostgreSQL (постоянный том) |
 | `elasticsearch` | контейнер | случайный | 9200 | Хранилище постов и подписок (постоянный том) |
 | `usersdb` | база данных | — | — | Логическая БД пользователей на сервере `postgres` |
@@ -140,7 +141,11 @@ sequenceDiagram
 | `feed-service` | `ES_HOST`, `ES_USER`, `ES_PASS` | конечная точка и пароль контейнера `elasticsearch` |
 | `flask-auth-service` | `ConnectionStrings__usersdb` | `WithReference(usersDb)` |
 | `flask-auth-service` | `ConnectionStrings__nats` | `WithReference(nats)` |
-| `flask-auth-service` | `FEED_SERVICE_URL` | `GetEndpoint("http")` у `feed-service`. Нужен странице `/users`, чтобы отличить «Подписаться» от «Отписаться». Взаимного `WaitFor` нет: лента уже ждёт авторизацию |
+| `flask-auth-service` | `SECRET_KEY`, `SECURITY_PASSWORD_SALT` | те же значения, что у кабинета. Ими подписывается cookie сессии |
+| `user-profile-service` | `ConnectionStrings__usersdb` | `WithReference(usersDb)`. Сервис стартует после авторизации (`WaitFor`) и схему не мигрирует |
+| `user-profile-service` | `FEED_SERVICE_URL` | `GetEndpoint("http")` у `feed-service`. Нужен странице `/users`, чтобы отличить «Подписаться» от «Отписаться» |
+| `user-profile-service` | `SECRET_KEY`, `SECURITY_PASSWORD_SALT` | те же значения, что у авторизации |
+| `gateway` | `PROFILE_SERVICE_URL` | `GetEndpoint("http")` у `user-profile-service` |
 | `frontend-service` | `ConnectionStrings__nats` | `WithReference(nats)` |
 
 `GetEndpoint("http")` для шлюза даёт **внутренний адрес сети контейнеров** (`http://flask-auth-service:5000`, `http://frontend-service:5000`), а не `localhost` и не порт хоста. Снаружи приложение открывается как **http://localhost:8080**.

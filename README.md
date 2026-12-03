@@ -80,17 +80,18 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 *   **Описание микросервисов:**
     *   [API Gateway](docs/services/gateway.md)
     *   [Auth Backend](docs/services/auth-service.md)
+    *   [Личный кабинет](docs/services/user-profile-service.md)
     *   [Frontend Service](docs/services/frontend-service.md)
     *   [Сервис ленты](docs/services/feed-service.md)
     *   [.NET Aspire AppHost (оркестратор)](docs/services/aspire-apphost.md)
 
 ## 🛠 Технологический стек
 *   **Язык:** Python 3.11 (базовый образ `python:3.11.9-slim`)
-*   **Веб-фреймворк:** Flask 3.0.3
+*   **Веб-фреймворк:** Flask 3.0.3 (шлюз, лента, фронтенд); Flask 3.1.3 у авторизации и кабинета
 *   **HTTP-клиент (шлюз):** requests 2.31.0
 *   **ORM:** Flask-SQLAlchemy 3.1.1
 *   **СУБД:** PostgreSQL 16 (образ `postgres:16.4-alpine`), драйвер `psycopg` 3.2.3
-*   **Аутентификация:** Flask-Login 0.6.3
+*   **Аутентификация:** Flask-Security-Too 5.9.2 (общая сессия авторизации и кабинета). Пароли считает `werkzeug` (`scrypt`)
 *   **Брокер сообщений:** NATS 2.14 (JetStream), клиент `nats-py` 2.9.0
 *   **Лента:** ElasticFeeds `stable-9.2.1`, Elasticsearch 9.2.1
 *   **Тесты:** pytest 8.2.0, pytest-mock 3.14.0
