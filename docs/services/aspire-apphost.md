@@ -96,6 +96,7 @@ flowchart TB
     GW -->|"сеть контейнеров"| FE
     GW -->|"сеть контейнеров"| FD
     AU -->|"ConnectionStrings__usersdb"| UDB
+    AU -->|"FEED_SERVICE_URL"| FD
     FD -->|"ES_HOST, ES_PASS"| ES
     PG --- UDB
     PG --- VolPg
@@ -114,14 +115,15 @@ sequenceDiagram
     participant DC as Docker
 
     Dev->>AH: dotnet run --project WebApp.AppHost
-    AH->>DC: Запуск контейнеров postgres (usersdb) и nats (WithJetStream)
-    DC-->>AH: postgres и nats готовы
-    AH->>DC: Сборка и запуск flask-auth-service (WaitFor usersdb, nats)
-    AH->>DC: Сборка и запуск frontend-service (WaitFor nats)
-    DC-->>AH: сервисы запущены
-    AH->>DC: Сборка и запуск gateway (хост 8080 → 80)
-    Note over AH,DC: AUTH_SERVICE_URL и FRONTEND_SERVICE_URL — внутренние адреса сети контейнеров
-    DC-->>AH: gateway запущен (WaitFor обоих сервисов)
+    AH->>DC: Запуск postgres, elasticsearch и nats (WithJetStream)
+    DC-->>AH: инфраструктура готова
+    AH->>DC: Сборка flask-auth-service (WaitFor usersdb, nats)
+    AH->>DC: Сборка frontend-service (WaitFor nats)
+    AH->>DC: Сборка feed-service (WaitFor elasticsearch, auth)
+    Note over AH,DC: FEED_SERVICE_URL у auth — адрес ленты, взаимного WaitFor нет
+    AH->>DC: Сборка gateway (хост 8080 → 80)
+    Note over AH,DC: AUTH, FRONTEND и FEED URL — внутренние адреса сети контейнеров
+    DC-->>AH: gateway запущен (WaitFor auth, frontend и feed)
     AH-->>Dev: Панель http://localhost:15101
 ```
 
@@ -138,6 +140,7 @@ sequenceDiagram
 | `feed-service` | `ES_HOST`, `ES_USER`, `ES_PASS` | конечная точка и пароль контейнера `elasticsearch` |
 | `flask-auth-service` | `ConnectionStrings__usersdb` | `WithReference(usersDb)` |
 | `flask-auth-service` | `ConnectionStrings__nats` | `WithReference(nats)` |
+| `flask-auth-service` | `FEED_SERVICE_URL` | `GetEndpoint("http")` у `feed-service`. Нужен странице `/users`, чтобы отличить «Подписаться» от «Отписаться». Взаимного `WaitFor` нет: лента уже ждёт авторизацию |
 | `frontend-service` | `ConnectionStrings__nats` | `WithReference(nats)` |
 
 `GetEndpoint("http")` для шлюза даёт **внутренний адрес сети контейнеров** (`http://flask-auth-service:5000`, `http://frontend-service:5000`), а не `localhost` и не порт хоста. Снаружи приложение открывается как **http://localhost:8080**.
@@ -150,7 +153,7 @@ Python-сервисы читают адреса при запуске (`os.envir
 
 ### 1. `AddDockerfile`: сервисы — контейнеры
 
-Три Python-сервиса регистрируются через `AddDockerfile`. Контекст сборки — каталог сервиса:
+Python-сервисы (`flask-auth-service`, `frontend-service`, `feed-service`, `gateway`) регистрируются через `AddDockerfile`. Контекст сборки — каталог сервиса:
 
 ```csharp
 builder.AddDockerfile("flask-auth-service", "../flask-auth-service")
@@ -161,7 +164,7 @@ builder.AddDockerfile("flask-auth-service", "../flask-auth-service")
     .WaitFor(nats);
 ```
 
-Так же устроены `frontend-service` (хост `5102`, `targetPort: 5000`) и `gateway` (хост `8080`, `targetPort: 80`).
+Так же устроены `frontend-service` (хост `5102`, `targetPort: 5000`), `feed-service` (хост `5103`, `targetPort: 5000`) и `gateway` (хост `8080`, `targetPort: 80`).
 
 `targetPort` совпадает с портом по умолчанию в коде и с `EXPOSE` в Dockerfile. Переменную `PORT` не передают: иначе процесс внутри контейнера может начать слушать порт хоста.
 

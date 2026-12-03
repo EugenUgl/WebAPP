@@ -44,3 +44,4 @@ obj/
 *.suo
 # Локальный конфиг Aspire CLI
 aspire.config.json
+.aspire/

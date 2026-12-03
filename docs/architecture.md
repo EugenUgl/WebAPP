@@ -18,7 +18,7 @@ WebAPP/
 │       ├── test_gateway.py
 │       └── requirements-test.txt
 ├── WebApp.AppHost/          # .NET Aspire AppHost (оркестратор для разработки)
-│   ├── Program.cs           # Топология: 3 Python-сервиса + PostgreSQL + NATS
+│   ├── Program.cs           # Топология: 4 Python-сервиса + PostgreSQL + Elasticsearch + NATS
 │   ├── WebApp.AppHost.csproj
 │   ├── GlobalUsings.cs
 │   └── Properties/launchSettings.json
@@ -35,19 +35,25 @@ WebAPP/
 │   ├── .dockerignore
 │   ├── requirements.txt     # Flask + nats-py (версии зафиксированы)
 │   └── app.py
-└── flask-auth-service/      # Микросервис авторизации
-    ├── app/
-    │   ├── __init__.py      # Инициализация Flask и подключения к PostgreSQL
-    │   ├── events.py        # Публикация событий в NATS
-    │   ├── models.py        # Модель User
-    │   └── routes.py        # HTTP-маршруты
+├── flask-auth-service/      # Микросервис авторизации
+│   ├── app/
+│   │   ├── __init__.py      # Инициализация Flask и подключения к PostgreSQL
+│   │   ├── events.py        # Публикация событий в NATS
+│   │   ├── models.py        # Модель User
+│   │   └── routes.py        # HTTP-маршруты
+│   ├── Dockerfile
+│   ├── .dockerignore
+│   ├── requirements.txt     # Flask + SQLAlchemy + psycopg + nats-py
+│   └── run.py
+└── feed-service/            # Микросервис ленты (ElasticFeeds)
+    ├── app.py               # Страницы лент и внутренний /internal/following
+    ├── feeds.py             # Обёртка над ElasticFeeds
     ├── Dockerfile
-    ├── .dockerignore
-    ├── requirements.txt     # Flask + SQLAlchemy + psycopg + nats-py
+    ├── requirements.txt
     └── run.py
 ```
 
-> **Примечание:** данные пользователей хранятся в отдельном контейнере PostgreSQL (база `usersdb`) с постоянным томом Docker (`postgres_data` в Docker Compose и именованный том данных в .NET Aspire), поэтому локальные файлы базы данных в рабочем каталоге не создаются.
+> **Примечание:** данные пользователей хранятся в отдельном контейнере PostgreSQL (база `usersdb`) с постоянным томом Docker (`postgres_data` в Docker Compose и именованный том данных в .NET Aspire). Посты и подписки — в Elasticsearch (том `es_data`). Локальные файлы этих хранилищ в рабочем каталоге не создаются.
 
 ## 🐳 Сборка и запуск
 
@@ -61,7 +67,7 @@ docker compose up --build -d
 
 ### Вариант 2 — .NET Aspire (локальная разработка)
 
-Python-сервисы тоже запускаются в контейнерах: Aspire собирает их из `Dockerfile` вместе с контейнерами PostgreSQL и NATS. Отдельные процессы в `.venv` на хосте не создаются, Python на хосте не требуется.
+Python-сервисы тоже запускаются в контейнерах: Aspire собирает их из `Dockerfile` вместе с контейнерами PostgreSQL, Elasticsearch и NATS. Отдельные процессы в `.venv` на хосте не создаются, Python на хосте не требуется.
 
 ```bash
 dotnet run --project WebApp.AppHost
@@ -77,7 +83,7 @@ dotnet run --project WebApp.AppHost
 docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 ```
 
-Все версии базовых образов и Python-зависимостей зафиксированы (`FROM python:3.11.9-slim`, `postgres:16.4-alpine`, `nats:2.14-alpine`, `requirements.txt` с точными версиями) — это требование [CONTRIBUTING.md](../CONTRIBUTING.md) о воспроизводимости сборок. Контейнеры PostgreSQL и NATS оснащены проверками готовности (`healthcheck`): `auth-backend` стартует только после перехода обоих инфраструктурных узлов в здоровое состояние (`depends_on: condition: service_healthy`), а `frontend-service` ожидает готовности NATS.
+Все версии базовых образов и Python-зависимостей зафиксированы (`FROM python:3.11.9-slim`, `postgres:16.4-alpine`, `nats:2.14-alpine`, `elasticsearch:9.2.1`, `requirements.txt` с точными версиями) — это требование [CONTRIBUTING.md](../CONTRIBUTING.md) о воспроизводимости сборок. Контейнеры PostgreSQL, Elasticsearch и NATS оснащены проверками готовности (`healthcheck`): `auth-backend` стартует после PostgreSQL и NATS, `feed-service` — после Elasticsearch, `frontend-service` ожидает готовности NATS. Страница пользователей ходит в ленту по `FEED_SERVICE_URL` без ожидания её старта: если лента ещё не поднялась, таблица открывается с кнопками «Подписаться».
 
 
 
@@ -93,18 +99,25 @@ flowchart TD
         GW["API Gateway<br/>(порт 80)"]
         FE["Frontend Service<br/>(порт 5000)"]
         AU["Auth Backend<br/>(порт 5000)"]
+        FD["Feed Service<br/>(порт 5000)"]
         NATS[("NATS JetStream<br/>(порт 4222)")]
         DB[("PostgreSQL: usersdb<br/>(порт 5432)")]
+        ES[("Elasticsearch<br/>(порт 9200)")]
     end
 
     Client -->|"HTTP :8080"| GW
     GW -->|"Маршрут: /"| FE
-    GW -->|"Маршрут: /login, /register"| AU
+    GW -->|"Маршрут: /feed"| FD
+    GW -->|"Остальные пути"| AU
+    GW -->|"/internal → 404"| GW
     
     AU -->|"Публикация: user.registered"| NATS
     NATS -->|"Подписка: user.registered"| FE
+    AU -->|"GET /internal/following"| FD
+    FD -->|"GET /internal/me и /internal/users"| AU
     
     AU -->|"SQLAlchemy (psycopg)"| DB
+    FD -->|"Индексы feeds и network"| ES
     
     classDef client fill:#f9f,stroke:#333,stroke-width:2px;
     classDef service fill:#bbf,stroke:#333,stroke-width:2px;
@@ -112,10 +125,12 @@ flowchart TD
     classDef db fill:#bfb,stroke:#333,stroke-width:2px;
     
     class Client client;
-    class GW,FE,AU service;
+    class GW,FE,AU,FD service;
     class NATS broker;
-    class DB db;
+    class DB,ES db;
 ```
+
+Шлюз не проксирует `/internal/...`. Сервис ленты и страница пользователей вызывают эти пути напрямую по адресам внутри сети контейнеров (`AUTH_SERVICE_URL`, `FEED_SERVICE_URL`) и передают cookie сессии.
 
 ## 🐳 Диаграмма развертывания
 
@@ -130,18 +145,26 @@ flowchart TB
             GW_C["Контейнер: microservice-gateway"]
             FE_C["Контейнер: microservice-frontend"]
             AU_C["Контейнер: microservice-auth-backend"]
+            FD_C["Контейнер: microservice-feed"]
             PG_C["Контейнер: postgres (usersdb)"]
+            ES_C["Контейнер: elasticsearch"]
             NATS_C["Контейнер: microservice-nats"]
             
             Vol[("Том: postgres_data")]
+            VolEs[("Том: es_data")]
         end
     end
     
     Port8080 --> GW_C
     GW_C --> FE_C
     GW_C --> AU_C
+    GW_C --> FD_C
     AU_C --> PG_C
     AU_C --> NATS_C
+    AU_C -->|"FEED_SERVICE_URL"| FD_C
+    FD_C --> ES_C
+    FD_C -->|"AUTH_SERVICE_URL"| AU_C
     FE_C --> NATS_C
     PG_C -.->|"Хранит данные"| Vol
+    ES_C -.->|"Хранит посты и подписки"| VolEs
 ```

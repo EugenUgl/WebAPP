@@ -101,7 +101,6 @@ def publish_post(manager: Manager, author_id: str, username: str, text: str) -> 
 
 def follow_author(manager: Manager, follower_id: str, author_id: str) -> None:
     # Значение linked по умолчанию вычисляется при импорте библиотеки, а не при вызове.
-    # Явная передача текущего времени оставляет в ленте только посты после подписки.
     manager.follow(follower_id, author_id, linked=datetime.datetime.now())
     _refresh(manager)
 
@@ -135,11 +134,45 @@ def home_posts(manager: Manager, author_id: str) -> list[dict]:
     return [hit["_source"] for hit in hits]
 
 
-def subscription_posts(manager: Manager, follower_id: str) -> list[dict]:
-    """Лента подписок. CursorAggregator в метке stable-9.2.1 нет,
-    хронологию отдаёт UnAggregated.
+class AllHistoryAggregator(UnAggregated):
+    """Хронология подписок без отсечки published >= linked.
+
+    Штатный UnAggregated наследует диапазон из BaseAggregator и оставляет
+    только активности после момента подписки. Здесь связанный автор тот же,
+    но в выборку входят и более ранние посты. Схема индексов не меняется.
     """
-    feeds = manager.get_feeds(UnAggregated(follower_id)) or []
+
+    def set_query_dict(self):
+        should = []
+        for link in self.network_array:
+            if link.get("link_type") != "follow":
+                continue
+            linked = link.get("linked_activity") or {}
+            if linked.get("activity_class") != "actor":
+                continue
+            should.append(
+                {
+                    "bool": {
+                        "must": [
+                            {"term": {"actor.id": linked["id"]}},
+                            {"term": {"actor.type": linked["type"]}},
+                        ]
+                    }
+                }
+            )
+        self.query_dict = (
+            {
+                "query": {"bool": {"should": should, "minimum_should_match": 1}},
+                "sort": self.get_sort_array(),
+            }
+            if should
+            else None
+        )
+
+
+def subscription_posts(manager: Manager, follower_id: str) -> list[dict]:
+    """Лента подписок: все посты авторов, включая опубликованные до подписки."""
+    feeds = manager.get_feeds(AllHistoryAggregator(follower_id)) or []
     posts = [
         item
         for item in feeds
@@ -162,6 +195,42 @@ def followed_ids(manager: Manager, follower_id: str) -> list[str]:
     return ids
 
 
+def follower_ids(manager: Manager, author_id: str) -> list[str]:
+    """Кто подписан на автора: обратный запрос индекса network.
+
+    followed_ids читает исходящие связи (actor_id — подписчик). Здесь
+    linked_activity.id — текущий пользователь, а идентификатор подписчика — actor_id.
+    """
+    result = manager.execute_raw_network_query(
+        {
+            "size": manager.max_link_size,
+            "query": {
+                "bool": {
+                    "must": [
+                        {"term": {"link_type": "follow"}},
+                        {"term": {"linked_activity.activity_class": "actor"}},
+                        {"term": {"linked_activity.id": author_id}},
+                    ]
+                }
+            },
+        }
+    )
+    hits = result.get("hits", {}).get("hits", [])
+    ids: list[str] = []
+    seen: set[str] = set()
+    for hit in hits:
+        source = hit.get("_source") or {}
+        follower_id = source.get("actor_id")
+        if not follower_id:
+            continue
+        follower_id = str(follower_id)
+        if follower_id == author_id or follower_id in seen:
+            continue
+        seen.add(follower_id)
+        ids.append(follower_id)
+    return ids
+
+
 __all__ = [
     "LinkExistError",
     "create_manager",
@@ -171,4 +240,5 @@ __all__ = [
     "home_posts",
     "subscription_posts",
     "followed_ids",
+    "follower_ids",
 ]

@@ -9,7 +9,9 @@
 *   Хранение данных в PostgreSQL (база `usersdb`, через `Flask-SQLAlchemy` и драйвер `psycopg`).
 *   Формирование URI базы данных из переменных окружения (`DATABASE_URL` в Docker Compose или разбор строки `ConnectionStrings__usersdb` формата ADO.NET в .NET Aspire), проверка соединения (`pool_pre_ping`) и повторные попытки инициализации схемы при старте контейнера.
 *   Публикация события `user.registered` в брокер NATS JetStream после успешной регистрации.
-*   Управление ролями: флаги `is_owner` (владелец) и `is_admin` (администратор) у `User`. Просмотр `GET /users` защищён декоратором `login_required`. Декоратор `admin_required` защищает только смену прав `POST /users/<id>/admin`. Гостя перенаправляют на `/login`, вошедшему без прав администратора на смену роли возвращается `403`.
+*   Управление ролями: флаги `is_owner` (владелец) и `is_admin` (администратор) у `User`. Просмотр `GET /users` защищён декоратором `login_required` и открыт любому вошедшему. Декоратор `admin_required` защищает только смену прав `POST /users/<id>/admin`. Гостя перенаправляют на `/login`, вошедшему без прав администратора на смену роли возвращается `403`.
+*   Кнопки подписки на странице `/users`. Перед отрисовкой таблицы сервис запрашивает `GET {FEED_SERVICE_URL}/internal/following` с cookie сессии и таймаутом 5 с. Адрес берётся из `FEED_SERVICE_URL` (в Docker Compose — `http://feed-service:5000`, в Aspire — конечная точка контейнера ленты). Если лента недоступна или ответ не `200`, таблица всё равно открывается, а в чужих строках остаётся «Подписаться».
+*   Внутренний поиск `GET /internal/users?ids=1,3`: JSON `[{"id", "username"}]` в порядке запроса, ненайденные пропускаются. Пустой `ids` — `[]`, без сессии — `401`. Шлюз путь не выпускает. Им пользуется сервис ленты для рядов «Подписки» и «Подписчики». Поиск по логину остаётся на `GET /internal/users/<username>`.
 *   Назначение владельца первому зарегистрированному пользователю: в `register()` перед проверкой «таблица пуста» берётся транзакционная блокировка `pg_advisory_xact_lock(hashtext('users_owner_lock'))`, поэтому два одновременных запроса не создадут двух владельцев. Блокировка снимается при `commit()`.
 *   Автоматическая миграция схемы в `_init_db`: после `db.create_all()` выполняется идемпотентная команда `ALTER TABLE "user" ADD COLUMN IF NOT EXISTS ...` для колонок `is_owner` и `is_admin`. Если пользователи уже есть, а владельца нет, владельцем (и администратором) назначается пользователь с наименьшим `id`.
 *   Защита владельца: его роль нельзя изменить через интерфейс (`400`), поле `password_hash` в списке пользователей не выводится.
@@ -32,7 +34,11 @@ classDiagram
         +dashboard()
         +logout()
         +users()
+        +followed_author_ids()
         +set_admin(user_id)
+        +internal_me()
+        +internal_users()
+        +internal_user(username)
     }
     
     class EventsPublisher {
@@ -70,6 +76,30 @@ sequenceDiagram
 ```
 
 Для первого пользователя перед сохранением дополнительно выполняется `pg_advisory_xact_lock`, а новому `User` выставляются `is_owner = true` и `is_admin = true`.
+
+## UML: Диаграмма последовательности (Список пользователей)
+
+```mermaid
+sequenceDiagram
+    actor User as Вошедший пользователь
+    participant GW as API Gateway
+    participant Auth as Auth Service
+    participant Feed as Feed Service
+    participant DB as PostgreSQL
+
+    User->>GW: GET /users
+    GW->>Auth: GET /users
+    Auth->>Feed: GET /internal/following (cookie, 5 с)
+    alt Лента ответила 200
+        Feed-->>Auth: {"ids": ["1", "3"]}
+    else Лента недоступна
+        Feed-->>Auth: ошибка, список пуст
+    end
+    Auth->>DB: Все пользователи по id
+    DB-->>Auth: строки таблицы
+    Auth-->>GW: HTML, в чужой строке Подписаться или Отписаться
+    GW-->>User: 200 HTML
+```
 
 ## UML: Диаграмма последовательности (Назначение администратора администратором)
 

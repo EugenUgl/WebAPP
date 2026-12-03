@@ -59,4 +59,4 @@ docker compose -f docker-compose.test.yml up --build --abort-on-container-exit
 
 Образ для тестов — `gateway/Dockerfile.test`. Контекст сборки — корень проекта (нужны одновременно `gateway/` и `tests/`), зависимости — `gateway/requirements.txt` + `gateway/requirements-test.txt` (точные версии).
 
-Покрытые сценарии: маршрутизация `/` → frontend и остальных путей → auth, проброс заголовков (кроме `Host`), переписывание `Location`, ответ `502` при `ConnectionError`, передача тела запроса.
+Покрытые сценарии: маршрутизация `/` → frontend, `/feed` и `/feed/...` → сервис ленты, `/internal/...` → `404` без проксирования, остальных путей → auth, проброс заголовков (кроме `Host`), переписывание `Location`, ответ `502` при `ConnectionError`, передача тела запроса.

@@ -1,14 +1,16 @@
 import logging
 import os
+import re
 
 import requests
-from flask import Flask, abort, flash, redirect, render_template_string, request, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template_string, request, url_for
 
 from feeds import (
     LinkExistError,
     create_manager,
     follow_author,
     followed_ids,
+    follower_ids,
     home_posts,
     publish_post,
     subscription_posts,
@@ -61,40 +63,40 @@ HTML_PAGE = """
 """
 
 POST_FORM = """
-<form method="POST" action="{{ url_for('create_post') }}">
-    <textarea name="text" rows="4" cols="50" placeholder="Текст поста" required></textarea><br><br>
-    <button type="submit">Опубликовать</button>
+<form method="POST" action="{{ url_for('create_post') }}" style="margin: 0;">
+    <fieldset style="border: 1px solid #ccc; padding: 12px; margin: 0; width: 100%; box-sizing: border-box;">
+        <legend>Создать пост</legend>
+        <textarea name="text" rows="4" placeholder="Текст поста" required style="width: 100%; box-sizing: border-box;"></textarea><br><br>
+        <button type="submit">Опубликовать</button>
+    </fieldset>
 </form>
 """
 
 AUTHOR_SUBSCRIBE_FORM = """
-<form method="POST" action="{{ url_for('subscribe') }}">
+<form method="POST" action="{{ url_for('subscribe') }}" style="margin: 0;">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    {% if following %}
+    <input type="hidden" name="author_id" value="{{ author_id }}">
+    <input type="hidden" name="action" value="unfollow">
+    <button type="submit">Отписаться</button>
+    {% else %}
     <input type="hidden" name="username" value="{{ username }}">
-    <input type="hidden" name="next" value="/users">
     <button type="submit">Подписаться</button>
+    {% endif %}
 </form>
 """
 
-SUBSCRIBE_FORM = """
-<form method="POST" action="{{ url_for('subscribe') }}">
-    <input type="text" name="username" placeholder="Логин" required>
-    <button type="submit">Подписаться</button>
-</form>
-{% if follows %}
-<h3>Подписки</h3>
-<ul>
-  {% for author_id in follows %}
-  <li>
-    id {{ author_id }}
-    <form method="POST" action="{{ url_for('subscribe') }}" style="display: inline;">
-        <input type="hidden" name="author_id" value="{{ author_id }}">
-        <input type="hidden" name="action" value="unfollow">
-        <button type="submit">Отписаться</button>
-    </form>
-  </li>
-  {% endfor %}
-</ul>
-{% endif %}
+PEOPLE_ROW = """
+<fieldset style="border: 1px solid #ccc; padding: 12px; margin: 0 0 16px; width: 100%; box-sizing: border-box;">
+  <legend>{{ heading }}</legend>
+  <p style="display: flex; gap: 16px; flex-wrap: wrap; margin: 0;">
+    {% for person in people %}
+    <a href="/feed/users/{{ person.username }}">{{ person.username }}</a>
+    {% else %}
+    {{ empty_text }}
+    {% endfor %}
+  </p>
+</fieldset>
 """
 
 
@@ -129,6 +131,36 @@ def lookup_user(username: str):
     return response.json()
 
 
+def lookup_users(ids: list[str]) -> list[dict]:
+    """Логины в порядке идентификаторов. Пустой список или сбой — []."""
+    if not ids:
+        return []
+    try:
+        response = requests.get(
+            f"{AUTH_SERVICE_URL}/internal/users",
+            params={"ids": ",".join(ids)},
+            cookies=request.cookies,
+            timeout=5,
+        )
+    except requests.RequestException as exc:
+        logger.error("Сервис авторизации недоступен: %s", exc)
+        return []
+    if response.status_code != 200:
+        return []
+    try:
+        payload = response.json()
+    except ValueError:
+        logger.error("Некорректный ответ списка пользователей")
+        return []
+    if not isinstance(payload, list):
+        return []
+    return [
+        item
+        for item in payload
+        if isinstance(item, dict) and item.get("username")
+    ]
+
+
 def require_user():
     user = current_user()
     if user is None:
@@ -136,9 +168,14 @@ def require_user():
     return user, None
 
 
+_AUTHOR_PAGE = re.compile(r"^/feed/users/[^/\s?#]+$")
+
+
 def subscription_redirect():
-    if request.form.get("next") == "/users":
-        return redirect("/users")
+    """Возврат только на таблицу пользователей или страницу автора."""
+    next_url = request.form.get("next") or ""
+    if next_url == "/users" or _AUTHOR_PAGE.fullmatch(next_url):
+        return redirect(next_url)
     return redirect(url_for("feed"))
 
 
@@ -151,10 +188,17 @@ def home():
     if response is not None:
         return response
     author_id = str(user["id"])
+    subscribers = lookup_users(follower_ids(manager, author_id))
+    row = render_template_string(
+        PEOPLE_ROW,
+        heading="Подписчики",
+        people=subscribers,
+        empty_text="Нет подписчиков",
+    )
     return render_template_string(
         HTML_PAGE,
         title="Домашняя лента",
-        body=render_template_string(POST_FORM),
+        body=row + render_template_string(POST_FORM),
         posts=home_posts(manager, author_id),
     )
 
@@ -167,13 +211,17 @@ def user_feed(username):
     author = lookup_user(username)
     if author is None:
         abort(404)
+    follower_id = str(user["id"])
     author_id = str(author["id"])
-    if author_id == str(user["id"]):
+    if author_id == follower_id:
         body = ""
     else:
         body = render_template_string(
             AUTHOR_SUBSCRIBE_FORM,
             username=author["username"],
+            author_id=author_id,
+            following=author_id in followed_ids(manager, follower_id),
+            next_url=f"/feed/users/{author['username']}",
         )
     return render_template_string(
         HTML_PAGE,
@@ -189,11 +237,17 @@ def feed():
     if response is not None:
         return response
     follower_id = str(user["id"])
-    follows = followed_ids(manager, follower_id)
+    authors = lookup_users(followed_ids(manager, follower_id))
+    body = render_template_string(
+        PEOPLE_ROW,
+        heading="Подписки",
+        people=authors,
+        empty_text="Нет подписок",
+    )
     return render_template_string(
         HTML_PAGE,
         title="Лента",
-        body=render_template_string(SUBSCRIBE_FORM, follows=follows),
+        body=body,
         posts=subscription_posts(manager, follower_id),
     )
 
@@ -210,6 +264,18 @@ def create_post():
     publish_post(manager, str(user["id"]), user["username"], text)
     flash("Пост опубликован.")
     return redirect(url_for("home"))
+
+
+@app.route("/internal/following")
+def internal_following():
+    """Идентификаторы авторов, на которых подписан текущий пользователь.
+
+    Снаружи шлюз путь не выпускает. Страница пользователей читает его напрямую.
+    """
+    user = current_user()
+    if user is None:
+        return jsonify({"error": "unauthorized"}), 401
+    return jsonify({"ids": followed_ids(manager, str(user["id"]))})
 
 
 @app.route("/feed/subscriptions", methods=["POST"])
@@ -240,5 +306,5 @@ def subscribe():
     except LinkExistError:
         flash("Вы уже подписаны на этого пользователя.")
         return subscription_redirect()
-    flash(f"Вы подписались на {target['username']}. Новые посты появятся в ленте.")
+    flash(f"Вы подписались на {target['username']}. Его посты появятся в ленте.")
     return subscription_redirect()

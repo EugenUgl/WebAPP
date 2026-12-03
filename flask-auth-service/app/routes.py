@@ -1,7 +1,11 @@
 # app/routes.py
+import json
+import os
 from functools import wraps
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
-from flask import Blueprint, jsonify, render_template_string, request, redirect, url_for, flash, abort
+from flask import Blueprint, current_app, jsonify, render_template_string, request, redirect, url_for, flash, abort
 from flask_login import login_user, login_required, logout_user, current_user
 from sqlalchemy import text
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -10,6 +14,8 @@ from . import db
 from .events import publish_user_registered # <-- Импорт нашей функции
 
 auth = Blueprint('auth', __name__)
+
+FEED_SERVICE_URL = os.environ.get("FEED_SERVICE_URL", "http://feed-service:5000").rstrip("/")
 
 # --- HTML-шаблоны ---
 
@@ -100,9 +106,15 @@ HTML_USERS = """
                 <a href="/feed/users/{{ user.username }}">Лента</a>
                 {% if user.id != current_user.id %}
                 <form method="POST" action="/feed/subscriptions" style="margin: 0;">
-                    <input type="hidden" name="username" value="{{ user.username }}">
                     <input type="hidden" name="next" value="/users">
+                    {% if user.id|string in followed_ids %}
+                    <input type="hidden" name="author_id" value="{{ user.id }}">
+                    <input type="hidden" name="action" value="unfollow">
+                    <button type="submit">Отписаться</button>
+                    {% else %}
+                    <input type="hidden" name="username" value="{{ user.username }}">
                     <button type="submit">Подписаться</button>
+                    {% endif %}
                 </form>
                 {% endif %}
             </td>
@@ -209,11 +221,39 @@ def login():
 def dashboard():
     return render_template_string(HTML_DASHBOARD)
 
+def followed_author_ids() -> set[str]:
+    """Идентификаторы подписок из сервиса ленты. Сбой ленты не ломает таблицу."""
+    cookie = request.headers.get("Cookie")
+    if not cookie:
+        return set()
+    outgoing = Request(
+        f"{FEED_SERVICE_URL}/internal/following",
+        headers={"Cookie": cookie},
+    )
+    try:
+        with urlopen(outgoing, timeout=5) as response:
+            if response.status != 200:
+                current_app.logger.warning("Список подписок ответил %s", response.status)
+                return set()
+            payload = json.load(response)
+    except (URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:
+        current_app.logger.warning("Список подписок недоступен: %s", exc)
+        return set()
+    ids = payload.get("ids") if isinstance(payload, dict) else None
+    if not isinstance(ids, list):
+        return set()
+    return {str(item) for item in ids}
+
+
 @auth.route('/users')
 @login_required
 def users():
     all_users = User.query.order_by(User.id).all()
-    return render_template_string(HTML_USERS, users=all_users)
+    return render_template_string(
+        HTML_USERS,
+        users=all_users,
+        followed_ids=followed_author_ids(),
+    )
 
 @auth.route('/users/<int:user_id>/admin', methods=['POST'])
 @admin_required
@@ -236,6 +276,41 @@ def internal_me():
     if not current_user.is_authenticated:
         return jsonify({"error": "unauthorized"}), 401
     return jsonify({"id": current_user.id, "username": current_user.username})
+
+
+@auth.route('/internal/users')
+def internal_users():
+    """Поиск пользователей по идентификаторам. Снаружи шлюз этот путь не выпускает.
+
+    Сегмента после users нет, поэтому маршрут не перехватывает /internal/users/<логин>.
+    """
+    if not current_user.is_authenticated:
+        return jsonify({"error": "unauthorized"}), 401
+    raw = request.args.get("ids")
+    if raw is None or not raw.strip():
+        return jsonify([])
+    ordered = [part.strip() for part in raw.split(",") if part.strip()]
+    if not ordered:
+        return jsonify([])
+    numeric = []
+    for item in ordered:
+        try:
+            numeric.append(int(item))
+        except ValueError:
+            continue
+    found = {}
+    if numeric:
+        for user in User.query.filter(User.id.in_(numeric)).all():
+            found[user.id] = user
+    result = []
+    for item in ordered:
+        try:
+            user = found.get(int(item))
+        except ValueError:
+            continue
+        if user is not None:
+            result.append({"id": user.id, "username": user.username})
+    return jsonify(result)
 
 
 @auth.route('/internal/users/<username>')

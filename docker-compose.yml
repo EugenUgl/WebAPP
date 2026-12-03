@@ -57,6 +57,7 @@ services:
     container_name: microservice-auth-backend
     environment:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/usersdb
+      FEED_SERVICE_URL: http://feed-service:5000
     depends_on:
       postgres:
         condition: service_healthy

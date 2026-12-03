@@ -68,6 +68,8 @@ var feedService = builder.AddDockerfile("feed-service", "../feed-service")
     .WaitFor(elasticsearch)
     .WaitFor(authBackend);
 
+authBackend.WithEnvironment("FEED_SERVICE_URL", feedService.GetEndpoint("http"));
+
 // --- API Gateway ------------------------------------------------------------
 // Единственная внешняя точка входа. GetEndpoint("http") для контейнера-потребителя
 // разрешается во внутренний адрес сети контейнеров.
